@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, FileText, Megaphone, Newspaper } from "lucide-react";
+import { ArrowRight, BookOpen, Clapperboard, FileText, Megaphone, Newspaper } from "lucide-react";
 
 export const metadata = { title: "BOSS Designs", description: "BOSS Consultancy Services design tools" };
 
@@ -14,6 +14,12 @@ const TILES = [
     title: "Social media posts",
     tag: "Posts",
     icon: Megaphone,
+  },
+  {
+    href: "/reels",
+    title: "Reel scripts",
+    tag: "Video",
+    icon: Clapperboard,
   },
   {
     href: "/flyers",
