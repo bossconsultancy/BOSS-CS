@@ -14,8 +14,8 @@ import {
   Type, Undo2, Wand2, X, LayoutTemplate,
 } from "lucide-react";
 import {
-  DURATIONS, HOOK_LABELS, HOOK_STYLES, IDEAS, PLATFORMS, SECTIONS, SECTION_LABELS, TONES, blankDoc, bracketEnglish,
-  durationSeconds, mapScript, retime, scriptStrings, scriptToText, speakSeconds, unbracketed, uid,
+  DURATIONS, FORMATS, HOOK_LABELS, HOOK_STYLES, IDEAS, PLATFORMS, SECTIONS, SECTION_LABELS, TONES, blankDoc, bracketEnglish,
+  durationSeconds, mapScript, retime, scriptStrings, scriptToText, baminiPieces, fromBaminiText, scriptToBaminiText, speakSeconds, unbracketed, uid,
   type Idea, type ReelDoc, type ReelInput, type ReelScript, type Scene, type SectionKind,
 } from "@/lib/reel";
 import { listProjects, loadProject } from "@/lib/storage";
@@ -56,6 +56,98 @@ function Grow({ value, onChange, placeholder, className = "", big = false }: { v
       value={value}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
+const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const piecesHtml = (value: string) =>
+  baminiPieces(value).map((p) => (p.latin ? `<span class="lat">${esc(p.text)}</span>` : esc(p.text))).join("");
+
+function caretOffset(el: HTMLElement): number | null {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || !el.contains(sel.anchorNode)) return null;
+  const r = sel.getRangeAt(0).cloneRange();
+  r.selectNodeContents(el);
+  r.setEnd(sel.anchorNode!, sel.anchorOffset);
+  return r.toString().length;
+}
+function setCaret(el: HTMLElement, offset: number) {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let left = offset;
+  let node = walker.nextNode();
+  let last: Node | null = null;
+  while (node) {
+    const len = node.nodeValue?.length || 0;
+    if (left <= len) {
+      const r = document.createRange();
+      r.setStart(node, left);
+      r.collapse(true);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(r);
+      return;
+    }
+    left -= len;
+    last = node;
+    node = walker.nextNode();
+  }
+  const r = document.createRange();
+  if (last) r.setStart(last, last.nodeValue?.length || 0);
+  else r.setStart(el, 0);
+  r.collapse(true);
+  window.getSelection()?.removeAllRanges();
+  window.getSelection()?.addRange(r);
+}
+
+/**
+ * Bamini editor: shows the Tamil in the Bamini font and takes Bamini keyboard typing (not phonetic).
+ * Anything inside ( ) is English and stays in the normal font. The value stays Unicode Tamil.
+ */
+function BaminiField({ value, onChange, placeholder, className = "", big = false }: { value: string; onChange: (v: string) => void; placeholder?: string; className?: string; big?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const own = useRef<string | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || own.current === value) return;
+    el.innerHTML = piecesHtml(value);
+    own.current = value;
+  }, [value]);
+
+  const onInput = () => {
+    const el = ref.current;
+    if (!el) return;
+    const next = fromBaminiText(el.textContent || "");
+    const html = piecesHtml(next);
+    if (html !== el.innerHTML) {
+      const at = caretOffset(el);
+      el.innerHTML = html;
+      if (at !== null) setCaret(el, at);
+    }
+    own.current = next;
+    onChange(next);
+  };
+
+  return (
+    <div
+      ref={ref}
+      className={`input rs-grow rs-bam ${big ? "big" : ""} ${className}`}
+      contentEditable="plaintext-only"
+      suppressContentEditableWarning
+      spellCheck={false}
+      data-ph={placeholder || ""}
+      onInput={onInput}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          document.execCommand("insertText", false, "\n");
+        }
+      }}
+      onPaste={(e) => {
+        e.preventDefault();
+        document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
+      }}
     />
   );
 }
@@ -167,6 +259,18 @@ export default function ReelWriter() {
   const [prompter, setPrompter] = useState(false);
   const [flyers, setFlyers] = useState<{ id: string; name: string; cloud: boolean }[] | null>(null);
   const [showIdeas, setShowIdeas] = useState(true);
+  const [bamini, setBamini] = useState(true);
+  useEffect(() => {
+    try {
+      setBamini(localStorage.getItem("boss-reel-typing") !== "unicode");
+    } catch {}
+  }, []);
+  const setTyping = (b: boolean) => {
+    setBamini(b);
+    try {
+      localStorage.setItem("boss-reel-typing", b ? "bamini" : "unicode");
+    } catch {}
+  };
   const importRef = useRef<HTMLInputElement>(null);
   const imageRef = useRef<HTMLInputElement>(null);
 
@@ -188,7 +292,7 @@ export default function ReelWriter() {
         const id = localStorage.getItem(LAST);
         if (id && store) d = (await get(id, store)) as ReelDoc | undefined;
       } catch {}
-      const start = d || blankDoc();
+      const start = d ? { ...d, input: { ...blankDoc().input, ...d.input } } : blankDoc();
       docRef.current = start;
       setDoc(start);
       setShowIdeas(!start.script);
@@ -305,7 +409,7 @@ export default function ReelWriter() {
       const { script } = await api<{ script: ReelScript }>({ mode: "revise", input: { ...input, imageDataUrl: "" }, script: sc, instruction });
       change((d) => ({ ...d, script }));
       setRevise("");
-      flash(ta ? "மாற்றப்பட்டது (Updated)" : "Updated");
+      flash("Updated");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -380,7 +484,7 @@ export default function ReelWriter() {
         topic: d.input.topic || `${c.programName || project.name}: ${c.tagline || "படிப்பு அறிமுகம்"}`,
       },
     }));
-    flash(ta ? "துண்டுப்பிரசுர விவரம் சேர்க்கப்பட்டது (Flyer added)" : "Flyer details added");
+    flash("Flyer details added");
   };
 
   const applyIdea = (idea: Idea) => {
@@ -394,8 +498,9 @@ export default function ReelWriter() {
   const spoken = sc ? sc.scenes.reduce((n, s) => n + speakSeconds(s.dialogue, input.language), 0) : 0;
   const loose = sc && ta ? Array.from(new Set(scriptStrings(sc).flatMap(unbracketed))) : [];
   const text = sc ? scriptToText(doc) : "";
+  const Field = ta && bamini ? BaminiField : Grow;
 
-  const copy = async (t: string, msg = ta ? "நகலெடுக்கப்பட்டது (Copied)" : "Copied") => {
+  const copy = async (t: string, msg = "Copied") => {
     try {
       await navigator.clipboard.writeText(t);
       flash(msg);
@@ -404,23 +509,14 @@ export default function ReelWriter() {
     }
   };
 
-  const quick = ta
-    ? [
-        ["சுருக்கு (Shorter)", "Make the whole script about 30% shorter. Keep the hook and the call to action."],
-        ["நீட்டு (Longer)", "Make the script about 30% longer with one more useful point."],
-        ["வலுவான ஈர்ப்பு (Stronger hook)", "Write a much stronger, more surprising hook for the first 3 seconds, and update the first scene."],
-        ["எளிய தமிழ் (Simpler Tamil)", "Use simpler, everyday Tamil words that anyone understands. Still proper Tamil, no Tanglish."],
-        ["உணர்ச்சியுடன் (More emotional)", "Make it warmer and more emotional, with a short real-life moment."],
-        ["நகைச்சுவையுடன் (Lighter)", "Add light, respectful humour, suitable for families."],
-      ]
-    : [
-        ["Shorter", "Make the whole script about 30% shorter. Keep the hook and the call to action."],
-        ["Longer", "Make the script about 30% longer with one more useful point."],
-        ["Stronger hook", "Write a much stronger, more surprising hook for the first 3 seconds, and update the first scene."],
-        ["Simpler words", "Use simpler, everyday words."],
-        ["More emotional", "Make it warmer and more emotional, with a short real-life moment."],
-        ["Lighter", "Add light, respectful humour, suitable for families."],
-      ];
+  const quick = [
+    ["Shorter", "Make the whole script about 30% shorter. Keep the hook and the call to action."],
+    ["Longer", "Make the script about 30% longer with one more useful point."],
+    ["Stronger hook", "Write a much stronger, more surprising hook for the first 3 seconds, and update the first scene."],
+    ["Simpler words", ta ? "Use simpler, everyday Tamil words that anyone understands. Still proper Tamil, no Tanglish." : "Use simpler, everyday words."],
+    ["More emotional", "Make it warmer and more emotional, with a short real-life moment."],
+    ["Lighter", "Add light, respectful humour, suitable for families."],
+  ];
 
   return (
     <div className="app rs-app">
@@ -445,6 +541,7 @@ export default function ReelWriter() {
           <a className="btn" href="/booklet" title="The 40 page Tamil company profile"><BookOpen size={15} /> Booklet</a>
           <span className="sep" />
           <button type="button" className="btn primary" disabled={!sc} onClick={() => copy(text)}><ClipboardCopy size={15} /> Copy script</button>
+          {ta ? <button type="button" className="btn" disabled={!sc} onClick={() => copy(scriptToBaminiText(doc), "Copied in Bamini")} title="For Photoshop, Canva or video editors that use the Bamini font"><ClipboardCopy size={15} /> Copy Bamini</button> : null}
           <button type="button" className="btn" disabled={!sc} onClick={() => download(`${safeName(doc.name)}.txt`, text)} title="Plain text file"><FileDown size={15} /> TXT</button>
           <button type="button" className="btn" disabled={!sc} onClick={() => window.print()} title="Print, or Save as PDF"><Printer size={15} /> Print</button>
           <button type="button" className="btn" disabled={!sc} onClick={() => setPrompter(true)} title="Read the script while you record"><Monitor size={15} /> Teleprompter</button>
@@ -487,25 +584,31 @@ export default function ReelWriter() {
                 <div className="field">
                   <span className="field-label">Script language</span>
                   <div className="rs-chips">
-                    <button type="button" className={`rs-chip ${ta ? "on" : ""}`} onClick={() => setInput("language", "ta")}><span className="tamil">தமிழ்</span> (Tamil)</button>
+                    <button type="button" className={`rs-chip ${ta ? "on" : ""}`} onClick={() => setInput("language", "ta")}>Tamil</button>
                     <button type="button" className={`rs-chip ${!ta ? "on" : ""}`} onClick={() => setInput("language", "en")}>English</button>
                   </div>
                   {ta ? (
                     <>
                       <div className="rs-chips">
-                        <button type="button" className={`rs-chip ${input.tamilStyle === "formal" ? "on" : ""}`} onClick={() => setInput("tamilStyle", "formal")}><span className="tamil">எழுத்துத் தமிழ்</span> (Proper)</button>
-                        <button type="button" className={`rs-chip ${input.tamilStyle === "spoken" ? "on" : ""}`} onClick={() => setInput("tamilStyle", "spoken")}><span className="tamil">இயல்பான பேச்சுத் தமிழ்</span> (Natural)</button>
+                        <button type="button" className={`rs-chip ${input.tamilStyle === "formal" ? "on" : ""}`} onClick={() => setInput("tamilStyle", "formal")}>Proper written Tamil</button>
+                        <button type="button" className={`rs-chip ${input.tamilStyle === "spoken" ? "on" : ""}`} onClick={() => setInput("tamilStyle", "spoken")}>Natural spoken Tamil</button>
                       </div>
                       <span className="field-hint">Proper Tamil, no Tanglish. Every English word is put in brackets, for example <span className="tamil">கணினி (Computer)</span>.</span>
                     </>
                   ) : null}
                 </div>
 
-                <div className="field"><span className="field-label">Platform</span><Chips options={PLATFORMS} value={input.platform} onChange={(v) => setInput("platform", v)} ta={ta} /></div>
-                <div className="field"><span className="field-label">Length</span><Chips options={DURATIONS} value={input.duration} onChange={(v) => setInput("duration", v)} ta={ta} /></div>
-                <div className="field"><span className="field-label">Tone</span><Chips options={TONES} value={input.tone} onChange={(v) => setInput("tone", v)} ta={ta} /></div>
-                <div className="field"><span className="field-label">Hook style</span><Chips options={HOOK_STYLES} value={input.hookStyle} onChange={(v) => setInput("hookStyle", v)} ta={ta} /></div>
+                <div className="field"><span className="field-label">Script type</span><Chips options={FORMATS} value={input.format || "talking"} onChange={(v) => setInput("format", v)} ta={false} /></div>
+                <div className="field"><span className="field-label">Platform</span><Chips options={PLATFORMS} value={input.platform} onChange={(v) => setInput("platform", v)} ta={false} /></div>
+                <div className="field"><span className="field-label">Length</span><Chips options={DURATIONS} value={input.duration} onChange={(v) => setInput("duration", v)} ta={false} /></div>
+                <div className="field"><span className="field-label">Tone</span><Chips options={TONES} value={input.tone} onChange={(v) => setInput("tone", v)} ta={false} /></div>
+                <div className="field"><span className="field-label">Hook style</span><Chips options={HOOK_STYLES} value={input.hookStyle} onChange={(v) => setInput("hookStyle", v)} ta={false} /></div>
 
+                <label className="field">
+                  <span className="field-label">Scenes you want (optional)</span>
+                  <textarea className="input tamil" rows={4} value={input.scenePlan || ""} placeholder={ta ? "ஒரு வரிக்கு ஒரு காட்சி, எ.கா.\nமாவு பிசைதல்\nமேல் பொருட்கள் சேர்த்தல்\nஅடுப்பில் சுடுதல்\nஇறுதிக் காட்சி" : "One scene per line, e.g.\nMaking the dough\nAdding toppings\nBaking\nThe final reveal"} onChange={(e) => setInput("scenePlan", e.target.value)} />
+                  <span className="field-hint">The script follows these in order, after the hook. Leave empty and the AI plans the scenes.</span>
+                </label>
                 <label className="field">
                   <span className="field-label">Who is it for?</span>
                   <input className="input tamil" value={input.audience} placeholder={ta ? "எ.கா. கனடாவில் வேலை தேடும் தமிழர்கள்" : "e.g. Tamil newcomers in Canada looking for work"} onChange={(e) => setInput("audience", e.target.value)} />
@@ -583,6 +686,13 @@ export default function ReelWriter() {
             <div className="rs-doc rs-wide">
               {/* status */}
               <div className="rs-status no-print">
+                {ta ? (
+                  <span className="rs-typing" title="Bamini: type with the Bamini keyboard. Unicode: type normal Unicode Tamil.">
+                    Typing
+                    <button type="button" className={`rs-chip ${bamini ? "on" : ""}`} onClick={() => setTyping(true)}>Bamini</button>
+                    <button type="button" className={`rs-chip ${!bamini ? "on" : ""}`} onClick={() => setTyping(false)}>Unicode</button>
+                  </span>
+                ) : null}
                 <span className="pill">{PLATFORMS.find((p) => p.value === input.platform)?.label}</span>
                 <span className={`pill ${Math.abs(spoken - target) <= Math.max(5, target * 0.2) ? "ok" : "bad"}`} title="Estimated from the number of spoken words">
                   <Clock size={13} /> about {spoken}s spoken, target {target}s
@@ -605,7 +715,7 @@ export default function ReelWriter() {
                   <span className="rs-lbl"><Wand2 size={14} /> Change the whole script</span>
                   <div className="rs-chips">
                     {quick.map(([label, ins]) => (
-                      <button key={label} type="button" className="rs-chip tamil" disabled={!!busy} onClick={() => reviseAll(ins)}>{label}</button>
+                      <button key={label} type="button" className="rs-chip" disabled={!!busy} onClick={() => reviseAll(ins)}>{label}</button>
                     ))}
                   </div>
                   <div className="rs-ask">
@@ -625,7 +735,7 @@ export default function ReelWriter() {
                     <button type="button" className={`rs-pick ${i === 0 ? "on" : ""}`} title="Use as the main title" onClick={() => setScript((s) => ({ ...s, titles: [s.titles[i], ...s.titles.filter((_, j) => j !== i)] }))}>
                       {i === 0 ? <Check size={13} /> : String(i + 1).padStart(2, "0")}
                     </button>
-                    <Grow value={t} big={i === 0} onChange={(v) => setScript((s) => ({ ...s, titles: s.titles.map((x, j) => (j === i ? v : x)) }), `title-${i}`)} />
+                    <Field value={t} big={i === 0} onChange={(v) => setScript((s) => ({ ...s, titles: s.titles.map((x, j) => (j === i ? v : x)) }), `title-${i}`)} />
                     <button type="button" className="icon-btn no-print" aria-label="Remove title" onClick={() => setScript((s) => ({ ...s, titles: s.titles.filter((_, j) => j !== i) }))}><X size={13} /></button>
                   </div>
                 ))}
@@ -635,7 +745,7 @@ export default function ReelWriter() {
                   <div className="rs-lbl">
                     <Megaphone size={14} /> {L("ஈர்ப்பு", "Hook")} · {ta ? HOOK_LABELS[sc.hook.type] || sc.hook.type : sc.hook.type.replace("_", " ")}
                   </div>
-                  <Grow big value={sc.hook.text} onChange={(v) => setScript((s) => ({ ...s, hook: { ...s.hook, text: v } }), "hook")} />
+                  <Field big value={sc.hook.text} onChange={(v) => setScript((s) => ({ ...s, hook: { ...s.hook, text: v } }), "hook")} />
                   <span className="field-hint">The first 3 seconds. The first scene below is what is actually said.</span>
                 </div>
               </section>
@@ -657,7 +767,7 @@ export default function ReelWriter() {
                         <span className="rs-num">{i + 1}</span>
                         <input className="input rs-time" value={s.time} aria-label="Start time" onChange={(e) => setScene(i, { time: e.target.value }, `time-${s.id}`)} />
                         <select className={`input rs-sec t-${lab.tone}`} value={s.section} onChange={(e) => setScene(i, { section: e.target.value as SectionKind })}>
-                          {SECTIONS.map((k) => <option key={k} value={k}>{ta ? `${SECTION_LABELS[k].ta} (${SECTION_LABELS[k].en})` : SECTION_LABELS[k].en}</option>)}
+                          {SECTIONS.map((k) => <option key={k} value={k}>{SECTION_LABELS[k].en}</option>)}
                         </select>
                         <span className="rs-secs" title="Time to say this line">~{speakSeconds(s.dialogue, input.language)}s</span>
                         <div className="row-actions no-print">
@@ -678,11 +788,11 @@ export default function ReelWriter() {
                         </div>
                       ) : null}
 
-                      <div className="rs-field"><Lbl icon={<Megaphone size={12} />}>{L("பேச்சு", "Voice-over")}</Lbl><Grow big value={s.dialogue} onChange={(v) => setScene(i, { dialogue: v }, `dlg-${s.id}`)} /></div>
+                      <div className="rs-field"><Lbl icon={<Megaphone size={12} />}>{L("பேச்சு", "Voice-over")}</Lbl><Field big value={s.dialogue} onChange={(v) => setScene(i, { dialogue: v }, `dlg-${s.id}`)} /></div>
                       <div className="rs-grid">
-                        <div className="rs-field"><Lbl icon={<Type size={12} />}>{L("திரை எழுத்து", "On-screen text")}</Lbl><Grow value={s.onScreenText} onChange={(v) => setScene(i, { onScreenText: v }, `ost-${s.id}`)} /></div>
-                        <div className="rs-field"><Lbl icon={<Eye size={12} />}>{L("காட்சி", "Visual")}</Lbl><Grow value={s.visual} onChange={(v) => setScene(i, { visual: v }, `vis-${s.id}`)} /></div>
-                        <div className="rs-field"><Lbl icon={<Film size={12} />}>{L("துணைக் காட்சி", "B-roll")}</Lbl><Grow value={s.broll} placeholder="—" onChange={(v) => setScene(i, { broll: v }, `br-${s.id}`)} /></div>
+                        <div className="rs-field"><Lbl icon={<Type size={12} />}>{L("திரை எழுத்து", "On-screen text")}</Lbl><Field value={s.onScreenText} onChange={(v) => setScene(i, { onScreenText: v }, `ost-${s.id}`)} /></div>
+                        <div className="rs-field"><Lbl icon={<Eye size={12} />}>{L("காட்சி", "Visual")}</Lbl><Field value={s.visual} onChange={(v) => setScene(i, { visual: v }, `vis-${s.id}`)} /></div>
+                        <div className="rs-field"><Lbl icon={<Film size={12} />}>{L("துணைக் காட்சி", "B-roll")}</Lbl><Field value={s.broll} placeholder="—" onChange={(v) => setScene(i, { broll: v }, `br-${s.id}`)} /></div>
                       </div>
                       <button type="button" className="rs-insert no-print" title="Add a scene here" onClick={() => setScript((x) => { const a = [...x.scenes]; a.splice(i + 1, 0, { id: uid(), time: s.time, section: "point", dialogue: "", onScreenText: "", visual: "", broll: "" }); return { ...x, scenes: a }; })}>
                         <Plus size={12} /> Add scene
@@ -698,14 +808,14 @@ export default function ReelWriter() {
               {/* cta + caption + tags */}
               <section className="rs-cta">
                 <div className="rs-lbl light"><Megaphone size={14} /> {L("அழைப்பு", "Call to action")}</div>
-                <Grow big className="on-dark" value={sc.cta} onChange={(v) => setScript((s) => ({ ...s, cta: v }), "cta")} />
+                <Field big className="on-dark" value={sc.cta} onChange={(v) => setScript((s) => ({ ...s, cta: v }), "cta")} />
               </section>
 
               <section className="rs-box">
                 <div className="rs-lbl"><ClipboardCopy size={14} /> {L("பதிவு விளக்கம்", "Post caption")}
                   <button type="button" className="icon-btn no-print rs-right" onClick={() => copy(`${sc.caption}\n\n${sc.hashtags.map((h) => `#${h}`).join(" ")}`)}><Copy size={13} /> Copy with hashtags</button>
                 </div>
-                <Grow value={sc.caption} onChange={(v) => setScript((s) => ({ ...s, caption: v }), "caption")} />
+                <Field value={sc.caption} onChange={(v) => setScript((s) => ({ ...s, caption: v }), "caption")} />
                 <div className="rs-lbl"><Hash size={14} /> {L("குறிச்சொற்கள்", "Hashtags")}</div>
                 <TagsField tags={sc.hashtags} onChange={(t) => setScript((s) => ({ ...s, hashtags: t }), "tags")} />
               </section>
@@ -713,11 +823,11 @@ export default function ReelWriter() {
               <div className="rs-two">
                 <section className="rs-box">
                   <div className="rs-lbl"><Music2 size={14} /> {L("பின்னணி இசை", "Music")}</div>
-                  <Grow value={sc.music} onChange={(v) => setScript((s) => ({ ...s, music: v }), "music")} />
+                  <Field value={sc.music} onChange={(v) => setScript((s) => ({ ...s, music: v }), "music")} />
                 </section>
                 <section className="rs-box">
                   <div className="rs-lbl"><Lightbulb size={14} /> {L("பார்வையாளரைத் தக்கவைக்கும் உத்திகள்", "Retention notes")}</div>
-                  <Grow value={sc.notes} onChange={(v) => setScript((s) => ({ ...s, notes: v }), "notes")} />
+                  <Field value={sc.notes} onChange={(v) => setScript((s) => ({ ...s, notes: v }), "notes")} />
                 </section>
               </div>
 

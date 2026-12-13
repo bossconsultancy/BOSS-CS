@@ -43,6 +43,7 @@ Craft rules:
 - Write for the ear: short sentences, one idea per sentence, conversational rhythm.
 - Change the visual every 3 to 6 seconds for short videos (pattern interrupts) and every 30 to 60 seconds for long videos.
 - Open at least one curiosity loop early and close it later.
+- The final spoken line asks viewers one simple, specific question to answer in the comments (for example which option they would pick, or their own experience), and the call to action invites them to comment, save or share.
 - End with one clear call to action that suits the platform (follow, save, share, comment, call, message, link in bio).
 - On-screen text is short (2 to 6 words), because many people watch without sound.
 - Visual directions describe what the viewer sees: framing, action, setting. Vertical 9:16 unless the platform is YouTube video.
@@ -54,8 +55,15 @@ Craft rules:
 ${input.language === "ta" ? TAMIL_RULES(input.tamilStyle) : ENGLISH_RULES}`;
 }
 
+const FORMAT_RULES: Record<string, string> = {
+  talking: "Format: one presenter talking to camera, or a voice-over. Dialogue is what that one person says.",
+  howto: "Format: a step-by-step how-to (for example cooking or a process). One scene per step, in order. Dialogue explains the step simply while it happens on screen, with one useful tip or a light funny line where it fits. On-screen text names the step or the key quantity.",
+};
+
 function userPrompt(input: ReelInput) {
   return `Write a complete video script.
+${FORMAT_RULES[input.format] || FORMAT_RULES.talking}
+- Scenes the person wants, in this order (follow them, after the hook; add a call to action scene at the end if missing): ${input.scenePlan.trim() ? "\n" + input.scenePlan.trim() : "none, plan the scenes yourself"}
 - Topic: ${input.topic}
 - Platform: ${input.platform}
 - Target duration: ${input.duration}
@@ -136,6 +144,8 @@ function cleanInput(b: Record<string, unknown>): ReelInput {
     sourceText: s("sourceText", 20000),
     videoUrl: s("videoUrl", 500),
     imageDataUrl: img.startsWith("data:image/") ? img : "",
+    format: ["talking", "howto"].includes(s("format", 10)) ? s("format", 10) : "talking",
+    scenePlan: s("scenePlan", 3000),
   };
 }
 

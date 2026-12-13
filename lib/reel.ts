@@ -3,6 +3,8 @@
  * Shared by the page (components/ReelWriter.tsx) and the API route (app/api/reel/route.ts).
  */
 
+import { baminiToTamil, tamilToBamini } from "./bamini";
+
 export type Lang = "ta" | "en";
 export type TamilStyle = "formal" | "spoken";
 
@@ -19,6 +21,10 @@ export interface ReelInput {
   sourceText: string;
   videoUrl: string;
   imageDataUrl: string;
+  /** talking | howto */
+  format: string;
+  /** Scenes the person wants, one per line, in order. */
+  scenePlan: string;
 }
 
 export const SECTIONS = ["hook", "intro", "point", "story", "proof", "offer", "cta", "outro"] as const;
@@ -71,6 +77,8 @@ export const DEFAULT_INPUT: ReelInput = {
   sourceText: "",
   videoUrl: "",
   imageDataUrl: "",
+  format: "talking",
+  scenePlan: "",
 };
 
 export function blankDoc(): ReelDoc {
@@ -86,6 +94,11 @@ export const PLATFORMS: Opt[] = [
   { value: "tiktok", label: "TikTok", ta: "(TikTok)" },
   { value: "whatsapp", label: "WhatsApp Status", ta: "வாட்ஸ்அப் நிலை (Status)" },
   { value: "youtube", label: "YouTube video", ta: "யூடியூப் காணொளி (Video)" },
+];
+
+export const FORMATS: Opt[] = [
+  { value: "talking", label: "Talking / voice-over", ta: "நேரடிப் பேச்சு / பின்னணிக் குரல்" },
+  { value: "howto", label: "How-to / cooking", ta: "செய்முறை விளக்கம் (How-to)" },
 ];
 
 export const DURATIONS: Opt[] = [
@@ -399,4 +412,42 @@ export function mockScript(): Omit<ReelScript, "scenes"> & { scenes: Omit<Scene,
     music: "மென்மையான நம்பிக்கை தரும் பின்னணி இசை, மெதுவாக உயரும்.",
     notes: "முதல் 3 விநாடிகளில் கேள்வி, ஒவ்வொரு 10 விநாடிக்கும் காட்சி மாற்றம், இறுதியில் தெளிவான அழைப்பு.",
   };
+}
+
+/* ---------------- Bamini typing ----------------
+ * The script is stored in Unicode Tamil (so AI, copy and export keep working). In Bamini mode the editor
+ * shows it in the Bamini font and you type with the Bamini keyboard, not phonetically. English words are
+ * always inside ( ), and whatever is inside brackets is shown and kept as normal English.
+ * Bamini keys for punctuation: ">" is a comma and "|" a semicolon ("," is இ and ";" is the pulli).
+ */
+
+const SEG = /(\([^)]*\)?)/;
+
+function encRun(run: string) {
+  const t = run.replace(/,/g, "\u0001").replace(/;/g, "\u0002");
+  return tamilToBamini(t).replace(/\u0001/g, ">").replace(/\u0002/g, "|");
+}
+function decRun(run: string) {
+  const t = run.replace(/>/g, "\u0001").replace(/\|/g, "\u0002");
+  return baminiToTamil(t).replace(/\u0001/g, ",").replace(/\u0002/g, ";");
+}
+
+/** Pieces of a Unicode value as the Bamini editor shows them: Bamini text, or English in brackets. */
+export function baminiPieces(value: string): { text: string; latin: boolean }[] {
+  return (value || "").split(SEG).filter((p) => p !== "").map((p) => (p.startsWith("(") ? { text: p, latin: true } : { text: encRun(p), latin: false }));
+}
+
+/** What the Bamini editor shows, as plain characters. */
+export function toBaminiText(value: string): string {
+  return baminiPieces(value).map((p) => p.text).join("");
+}
+
+/** What you typed in the Bamini editor, back to Unicode Tamil (bracketed English kept as it is). */
+export function fromBaminiText(text: string): string {
+  return (text || "").split(SEG).filter((p) => p !== "").map((p) => (p.startsWith("(") ? p : decRun(p))).join("");
+}
+
+/** The whole script as text for Bamini design software (Photoshop, Canva, video editors with Bamini fonts). */
+export function scriptToBaminiText(doc: ReelDoc): string {
+  return scriptToText(doc).split("\n").map(toBaminiText).join("\n");
 }
