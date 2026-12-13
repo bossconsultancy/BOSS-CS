@@ -1,235 +1,113 @@
 import OpenAI from "openai";
 import { NextResponse } from "next/server";
-import {
-  HOOK_TYPES, bracketEnglish, durationSeconds, mapScript, mockScript, noDashes, uid, wordsPerSecond,
-  type ReelInput, type ReelQA, type ReelScript, type Scene,
-} from "@/lib/reel";
+import { CTAS, DEPARTMENTS, durationRange, familyLabel, HOOK_FAMILIES, mockScript, noDashes, type Hook, type ReelInput, type ReelScript } from "@/lib/reel";
+import { BOSS_REEL_SKILL } from "@/lib/reelSkill";
 
 export const runtime = "nodejs";
 export const maxDuration = 180;
 
 /*
- * Reel Script Writer, built on the "reels-scripting" method:
- *   1. (optional) analyse a reference Reel: transcript, hook, language patterns, structure, key insight
- *   2. write Hook (0 to 3s) + 2 points + CTA, 30 to 45 seconds, in the team's voice, from the source content
- *   3. QA loop: score out of 100 (source 30, voice 25, hook and structure 20, duration 15, caption/CTA 10),
- *      fix real violations and re-score, up to 3 passes, gate 95. Below the gate it is reported as a draft.
- *
- * Modes: "generate", "review" (run the QA loop again), "revise" (whole script or one scene), "video-prompt".
+ * Reel Script Writer, built on the BOSS Reel Scriptwriter skill (lib/reelSkill.ts).
+ *   1. Research: OpenAI web search fills in background on the topic when the facts given are thin.
+ *      Researched facts are general context only. BOSS-specific offer details (duration, fees, dates,
+ *      placements, funding) come only from what the team typed, otherwise they become "confirm" notes.
+ *   2. Write: one continuous spoken script, plus 3 other hook options and notes to confirm.
+ *   3. Quality gate: a second pass reads it aloud against the skill's final checklist and sentence-link test.
+ * Modes: "generate", "revise" (whole script, or one paragraph), "hooks" (3 new hook options).
  */
 
-const SECTIONS_USED = ["hook", "point", "cta"] as const;
+const APP_RULES = `
+APP OUTPUT RULES (this app's format; they come on top of the skill above):
+- Answer as JSON in the given schema. Write spoken text in Unicode Tamil (or English when asked). Never Bamini.
+- "title": a concise title, outside the spoken script.
+- "paragraphs": the complete continuous spoken script, in clean paragraphs (one beat or breath group each), no labels, no stage directions, no headings, no visual directions, no on-screen text, no B-roll. The first paragraph starts with the hook as the actual first spoken line.
+- "hook": the hook you used (its exact text, which must equal the start of the first paragraph) and its family.
+- "hookOptions": always exactly 3 OTHER strong hooks from different families, each one a complete first line that could replace the hook as it is, connected to the same offer, with a payoff in the script.
+- "verifyNotes": short notes, in English, of facts the team must confirm before posting, and any [confirm ...] items. Empty when nothing needs confirming. Never put these inside the spoken script.
+- Never use long dashes (— or –).`;
 
-const TAMIL_RULES = (style: string) => `
-TAMIL (the team's own rules, they override nothing above but apply to every word you write):
-- Write in correct Tamil, in Unicode Tamil script. ${style === "formal"
-  ? "Proper written Tamil, but with short sentences that sound natural read aloud."
-  : "Warm, natural spoken Tamil, the way a trusted Tamil creator talks to camera. Clean and correct: no Tanglish, no slang."}
-- Talk to the viewer as நீங்கள். Use everyday Tamil words people actually say. Never coin rare or bookish Tamil words for trade, job or technical terms that Tamil people know by their English name.
-- Every English word goes inside round brackets, without exception: (Drywall), (Framing), (Blueprint), (Ontario), (BOSS). Put a short common Tamil word before it only when one exists and people use it: தச்சுப் பயிற்சியாளர் (Carpentry Apprentice).
-- Do not write English words in Tamil letters (no கோர்ஸ், ஜாப், கமெண்ட்).
-- Numbers may be digits. Hashtags may be Tamil or English, without brackets and without the # sign.
-- The hook never opens with நான் or நாங்கள் (the Tamil "I" / "we"). It starts with the question or the fact.`;
+function brief(input: ReelInput, research: string) {
+  const dept = DEPARTMENTS.find((d) => d.value === input.department)?.label || input.department;
+  const [a, b] = durationRange(input.duration);
+  const cta = CTAS.find((c) => c.value === input.cta)?.label || "Send a message";
+  const lang = input.language === "en"
+    ? "Clear Canadian English, same conversational structure."
+    : `Natural Sri Lankan Tamil. Register: ${input.register === "conversational" ? "conversational (அனுப்புங்கோ, இருக்கு, உங்கட where natural)" : "polished but natural (அனுப்புங்கள், இருக்கிறது)"}. Keep one register throughout.`;
+  return `REQUEST
+- Department: ${dept}
+- Topic / what to promote: ${input.topic || "(see facts)"}
+- Audience: ${input.audience || "default BOSS audience (see the skill)"}
+- Language: ${lang}
+- Length: about ${a} to ${b} seconds spoken
+- Hook: ${input.hookFamily && input.hookFamily !== "auto" ? `use the ${familyLabel(input.hookFamily)} family for the main hook` : "write five different hook candidates silently and pick the strongest"}
+- Primary CTA: ${cta}${input.cta === "share" ? " (awareness / share campaign)" : ""}
+- Contact detail to use if useful: ${input.contact.trim() || "none supplied, do not invent one"}
 
-const ENGLISH_RULES = `
-LANGUAGE: British English.`;
+CONFIRMED FACTS FROM THE BOSS TEAM (the only source for BOSS's own offer: duration, format, fees, dates, practicum, funding, placements, contact):
+${input.sourceText.trim() ? input.sourceText.slice(0, 15000) : "(none supplied beyond the topic)"}
+${research ? `
+BACKGROUND RESEARCH (from a web search, general context only):
+${research}
 
-function systemPrompt(input: ReelInput, voice: string) {
-  const secs = durationSeconds(input.duration);
-  const words = Math.round(secs * wordsPerSecond(input.language));
-  return `You write Instagram Reel scripts using the reels-scripting method. Follow these rules exactly. They are non-negotiable.
-
-WHO YOU WRITE FOR (the voice file, match it):
-${voice.trim() || "BOSS Consolidated Services (BOSS CS), a Canadian training, career and settlement services company for the Tamil community. Warm, trustworthy, practical."}
-
-SOURCES:
-- Use only facts from the source content and the voice file. Never invent facts, first-person experience, metrics, fees, dates, salaries, demand claims or promises.
-- If a reference Reel is given, it is a format reference only. Never copy its facts or claim its performance.
-
-HOOK (0 to 3 seconds):
-- The hook ALWAYS starts with either a question or a shocking fact. Nothing else: no greeting, no "this", no "I".
-- A question: specific and about the viewer, one they want answered (not a yes/no question with an obvious answer).
-- A shocking fact: a surprising, concrete fact or number taken from the source content only. Never invent a fact or statistic. If the source has no surprising fact, use a question.${input.hookStyle === "question" ? "\n- Use a question for the main hook." : input.hookStyle === "shocking_fact" ? "\n- Use a shocking fact for the main hook (if the source has one)." : ""}
-- It creates curiosity or a pattern interrupt within 3 seconds.
-- If a reference analysis exists, mirror the reference hook's word count and structure.
-- Also give "hookOptions": 3 OTHER strong hooks for the same script, different from the main hook and from each other, each one a question or a shocking fact, each one that could replace the first spoken line as it is. Mix both types where the source allows.
-
-BODY:
-- Short sentences. No long dashes (— or –). No semicolons.
-- Use "you" conversationally, and "just" where it fits naturally ("you just ...").
-- Never write three or more short staccato fragments in a row. Combine them into one flowing sentence.
-- Never state the conclusion. Let the facts do the work.
-- 2 key points maximum, never 3. Pick the 2 that matter most to the viewer. Do not list everything in the source.
-
-CTA:
-${input.commentReady && input.commentWord.trim() && input.commentGives.trim()
-  ? `- The team has a working comment automation. Use the comment trigger "${input.commentWord.trim().toUpperCase()}" (single caps word, no quotes, no "below", no trailing punctuation) and promise exactly this: ${input.commentGives.trim()}.
-- Form: "Comment ${input.commentWord.trim().toUpperCase()} and we'll send you [that thing]". Short. No padding.`
-  : `- There is NO working comment automation. Do not use a comment trigger and promise no delivery. Use one relevant next action with no delivery promise (for example call, message, visit, follow). commentTrigger is "".`}
-
-DURATION AND STRUCTURE:
-- Target ${secs} seconds read aloud (the method's range is 30 to 45 seconds), about ${words} spoken words in total.
-- Exactly 4 scenes in this order: section "hook" (0:00 to 0:03), "point", "point", "cta". Scene times are "M:SS" start times.
-- Caption mirrors the script, formatted for Instagram (short lines). If the script changes, the caption changes with it.
-- Visual notes: cuts, B-roll ideas and text overlays. Put per-scene visuals in each scene's visual, broll and onScreenText (2 to 6 words), and overall notes in "notes".
-- Give 3 title / cover text options and 5 to 10 hashtags. "music" is an empty string.
-${input.language === "ta" ? TAMIL_RULES(input.tamilStyle) : ENGLISH_RULES}`;
+How to use the research: use it to understand the field, the audience's real questions and doubts, and general facts about the industry or process in Canada / Ontario. Do not present researched facts as BOSS's own offer. Never take course duration, fees, dates, practicum, placements, funding or outcomes for BOSS from the research. If such a detail matters and the team did not confirm it, keep the script conditional or leave it out, and add a verifyNotes item.` : ""}`;
 }
 
-function sourceBlock(input: ReelInput) {
-  return `Topic: ${input.topic || "(see source content)"}
-Source content (repurpose this; the only source of facts):
-${input.sourceText ? input.sourceText.slice(0, 12000) : "(none beyond the topic)"}
-Reference Reel link: ${input.videoUrl || "none"}
-Reference Reel transcript / description:
-${input.refTranscript ? input.refTranscript.slice(0, 8000) : "none"}`;
-}
-
-const ANALYSIS_PROMPT = `If a reference Reel transcript or description is given, first write "referenceAnalysis" in English, in this shape:
-## Hook
-- Exact first words spoken
-- Word count of the hook
-- What makes it stop the scroll?
-## Language patterns
-- Average sentence length
-- You/your vs I/me ratio
-- Transitions between points
-## Structure
-- Total duration
-- Section breakdown with timings
-- What's the before/after moment?
-- What's the CTA?
-## One key insight
-- The single most important technique to learn from this Reel
-Say plainly that it is based on the supplied transcript, not on watching the video. If no reference is given, referenceAnalysis is "".
-Then write the new script applying those patterns.`;
-
-const SCENE_SCHEMA = {
+const HOOK_SCHEMA = {
   type: "object",
-  properties: {
-    time: { type: "string", description: "Start time, M:SS" },
-    section: { type: "string", enum: [...SECTIONS_USED] },
-    dialogue: { type: "string", description: "Exact words spoken" },
-    onScreenText: { type: "string", description: "Text overlay, 2 to 6 words, or empty" },
-    visual: { type: "string", description: "What the viewer sees, cuts" },
-    broll: { type: "string", description: "B-roll idea, or empty string" },
-  },
-  required: ["time", "section", "dialogue", "onScreenText", "visual", "broll"],
+  properties: { text: { type: "string" }, family: { type: "string", enum: HOOK_FAMILIES.filter((h) => h.value !== "auto").map((h) => h.value) } },
+  required: ["text", "family"],
   additionalProperties: false,
 };
 
-const SCRIPT_PROPS = {
-  referenceAnalysis: { type: "string" },
-  titles: { type: "array", items: { type: "string" } },
-  hook: {
-    type: "object",
-    properties: { text: { type: "string" }, type: { type: "string", enum: [...HOOK_TYPES] } },
-    required: ["text", "type"],
-    additionalProperties: false,
-  },
-  hookOptions: {
-    type: "array",
-    description: "3 other hooks, each a question or a shocking fact",
-    items: {
-      type: "object",
-      properties: { text: { type: "string" }, type: { type: "string", enum: [...HOOK_TYPES] } },
-      required: ["text", "type"],
-      additionalProperties: false,
-    },
-  },
-  scenes: { type: "array", items: SCENE_SCHEMA },
-  cta: { type: "string" },
-  commentTrigger: { type: "string", description: "Single caps word, or empty" },
-  caption: { type: "string" },
-  hashtags: { type: "array", items: { type: "string" } },
-  music: { type: "string" },
-  notes: { type: "string", description: "Visual notes: cuts, B-roll, text overlays" },
-};
-const SCRIPT_REQ = Object.keys(SCRIPT_PROPS);
-const SCRIPT_SCHEMA = { type: "object", properties: SCRIPT_PROPS, required: SCRIPT_REQ, additionalProperties: false };
-
-const n = { type: "integer" };
-const REVIEW_SCHEMA = {
+const SCRIPT_SCHEMA = {
   type: "object",
   properties: {
-    scores: {
-      type: "object",
-      properties: { source: n, voice: n, hook: n, duration: n, caption: n },
-      required: ["source", "voice", "hook", "duration", "caption"],
-      additionalProperties: false,
-    },
-    evidence: { type: "array", items: { type: "string" }, description: "One line of evidence per score, in English" },
-    issues: { type: "array", items: { type: "string" }, description: "Real violations still to fix, in English. Empty when none." },
-    script: SCRIPT_SCHEMA,
+    title: { type: "string" },
+    hook: HOOK_SCHEMA,
+    hookOptions: { type: "array", items: HOOK_SCHEMA },
+    paragraphs: { type: "array", items: { type: "string" } },
+    verifyNotes: { type: "array", items: { type: "string" } },
   },
-  required: ["scores", "evidence", "issues", "script"],
+  required: ["title", "hook", "hookOptions", "paragraphs", "verifyNotes"],
   additionalProperties: false,
 };
 
-const REVIEW_RULES = `You are the QA reviewer for a Reel script written with the reels-scripting method. Score it honestly, with evidence:
-- source accuracy, out of 30 (every fact is in the source content or voice file, nothing invented)
-- voice, out of 25 (matches the voice file; for Tamil, natural correct Tamil and every English word in round brackets)
-- hook and structure, out of 20 (hook starts with a question or a shocking fact, exactly hook + 2 points + CTA, no stated conclusion)
-- spoken duration and clarity, out of 15 (fits the target when read aloud, short sentences, no semicolons, no long dashes)
-- caption / CTA consistency, out of 10 (caption mirrors the script; comment trigger only when automation is confirmed)
-Check these common violations: hook does not start with a question or a shocking fact, a "shocking fact" that is not in the source, hookOptions not 3 distinct question / shocking-fact hooks, opens with "I" (or நான் / நாங்கள்), three or more staccato fragments in a row, states the conclusion, multi-word or stylised comment trigger, over the target duration when read aloud, 3 points instead of 2, caption does not mirror the script.
-Then return the script with every real violation fixed (keep what already works, change nothing for the sake of it). Do not inflate scores. "issues" lists only what is still wrong after your fixes. Keep "referenceAnalysis" as it is.`;
+const REVIEW = `QUALITY GATE PASS. You are given a draft script. Silently read the entire script aloud as a presenter would and apply the skill's sentence-link test and its mandatory final quality gate (section 14) to every sentence, plus every accuracy rule in section 8. Fix whatever fails: broken links between sentences, brochure-style lists, stiff or literal Tamil, repeated transition words, a hook that does not connect to the offer, unsupported claims, a CTA that is not one realistic action, length outside the requested range. Keep what already works and every confirmed fact. Make sure the hook text equals the start of the first paragraph, there are exactly 3 distinct hookOptions, and verifyNotes lists every fact that still needs confirming. Return the finished script in the same JSON schema.`;
 
-type RawScript = Omit<ReelScript, "scenes"> & { scenes: Omit<Scene, "id">[] };
-
-function finish(raw: RawScript, lang: string, keepIds?: Scene[]): ReelScript {
-  const sc: ReelScript = {
-    ...raw,
-    titles: (raw.titles || []).filter(Boolean),
-    hookOptions: (raw.hookOptions || []).filter((h) => h && h.text).slice(0, 3),
-    scenes: (raw.scenes || []).map((s, i) => ({ ...s, id: keepIds?.[i]?.id || uid(), broll: s.broll || "" })),
-    hashtags: (raw.hashtags || []).map((h) => h.replace(/^#+/, "").replace(/\s+/g, "")).filter(Boolean),
-    music: raw.music || "",
-    commentTrigger: (raw.commentTrigger || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase(),
-    referenceAnalysis: noDashes(raw.referenceAnalysis || ""),
+function clean(sc: ReelScript): ReelScript {
+  const c = (s: string) => noDashes(s || "").trim();
+  const paragraphs = (sc.paragraphs || []).map(c).filter(Boolean);
+  let hook = { text: c(sc.hook?.text || ""), family: sc.hook?.family || "" };
+  if (!hook.text && paragraphs[0]) hook = { text: paragraphs[0].split(/(?<=[?.!])\s/)[0], family: hook.family };
+  return {
+    title: c(sc.title),
+    hook,
+    hookOptions: (sc.hookOptions || []).map((h) => ({ text: c(h.text), family: h.family })).filter((h) => h.text).slice(0, 3),
+    paragraphs,
+    verifyNotes: (sc.verifyNotes || []).map(c).filter(Boolean),
   };
-  const fix = (s: string) => {
-    const t = noDashes(s || "").replace(/;(?=\s|$)/g, ".");
-    return lang === "ta" ? bracketEnglish(t) : t;
-  };
-  return mapScript(sc, fix);
 }
 
 function cleanInput(b: Record<string, unknown>): ReelInput {
   const s = (k: string, max = 500) => String(b?.[k] ?? "").slice(0, max);
-  const img = s("imageDataUrl", 8_000_000);
+  const pick = (k: string, ok: string[], d: string) => (ok.includes(s(k, 40)) ? s(k, 40) : d);
   return {
-    topic: s("topic"),
-    platform: "reels",
-    duration: s("duration", 20) === "30s" ? "30s" : "45s",
-    tone: "",
-    hookStyle: s("hookStyle", 40) || "auto",
-    language: s("language", 4) === "en" ? "en" : "ta",
-    tamilStyle: s("tamilStyle", 10) === "formal" ? "formal" : "spoken",
-    audience: "",
-    keyMessage: "",
+    topic: s("topic", 1000),
+    department: pick("department", DEPARTMENTS.map((d) => d.value), "education"),
     sourceText: s("sourceText", 20000),
-    videoUrl: s("videoUrl", 500),
-    imageDataUrl: img.startsWith("data:image/") ? img : "",
-    format: "talking",
-    scenePlan: "",
-    refTranscript: s("refTranscript", 10000),
-    commentWord: s("commentWord", 30),
-    commentGives: s("commentGives", 300),
-    commentReady: b?.commentReady === true,
+    audience: s("audience"),
+    duration: pick("duration", ["short", "standard", "long"], "standard"),
+    language: s("language", 4) === "en" ? "en" : "ta",
+    register: s("register", 20) === "conversational" ? "conversational" : "polished",
+    cta: pick("cta", CTAS.map((c) => c.value), "message"),
+    contact: s("contact", 200),
+    hookFamily: pick("hookFamily", HOOK_FAMILIES.map((h) => h.value), "auto"),
   };
 }
 
 const err = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
-const strip = (s: Scene) => ({ time: s.time, section: s.section, dialogue: s.dialogue, onScreenText: s.onScreenText, visual: s.visual, broll: s.broll });
-const forModel = (sc: ReelScript) => ({
-  referenceAnalysis: sc.referenceAnalysis || "", titles: sc.titles, hook: sc.hook, hookOptions: sc.hookOptions || [], scenes: sc.scenes.map(strip), cta: sc.cta,
-  commentTrigger: sc.commentTrigger || "", caption: sc.caption, hashtags: sc.hashtags, music: sc.music || "", notes: sc.notes,
-});
-
 export async function POST(req: Request) {
-  const started = Date.now();
   let body: Record<string, unknown>;
   try {
     body = await req.json();
@@ -238,26 +116,29 @@ export async function POST(req: Request) {
   }
   const mode = String(body.mode || "generate");
   const input = cleanInput((body.input as Record<string, unknown>) || {});
-  const voice = String(body.voice || "").slice(0, 6000);
+  const research = String(body.research || "").slice(0, 8000);
 
   if (mode === "generate" && input.topic.trim().length < 3 && input.sourceText.trim().length < 20) {
-    return err("Type a topic (or paste the source content) first.");
+    return err("Type what the Reel is about first.");
   }
 
   if (!process.env.OPENAI_API_KEY) {
-    if (process.env.MOCK_OPENAI === "1" && mode === "generate") return NextResponse.json({ script: finish(mockScript() as RawScript, "ta") });
+    if (process.env.MOCK_OPENAI === "1" && mode === "generate") return NextResponse.json({ script: mockScript(), research: "", sources: [] });
     if (process.env.MOCK_OPENAI === "1") return err("Mock mode: this needs a real OpenAI key.");
     return err("The OpenAI key is not set up yet. Ask your admin to add OPENAI_API_KEY in the hosting settings.", 500);
   }
 
   const client = new OpenAI();
   const model = process.env.OPENAI_TEXT_MODEL || "gpt-5.6";
-  const sys = systemPrompt(input, voice);
+  const system = `${BOSS_REEL_SKILL}\n\n${APP_RULES}`;
 
-  async function json<T>(name: string, schema: Record<string, unknown>, messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[]): Promise<T> {
+  async function json<T>(name: string, schema: Record<string, unknown>, user: string, extraSystem = ""): Promise<T> {
     const completion = await client.chat.completions.create({
       model,
-      messages,
+      messages: [
+        { role: "system", content: extraSystem ? `${system}\n\n${extraSystem}` : system },
+        { role: "user", content: user },
+      ],
       response_format: { type: "json_schema", json_schema: { name, strict: true, schema } },
     });
     const msg = completion.choices[0]?.message;
@@ -265,99 +146,93 @@ export async function POST(req: Request) {
     return JSON.parse(msg.content) as T;
   }
 
-  /** The QA loop: score, fix, re-score, up to 3 passes, gate 95. Stops early to stay inside the time limit. */
-  async function qaLoop(script: ReelScript): Promise<ReelScript> {
-    let current = script;
-    let qa: ReelQA | undefined;
-    for (let pass = 1; pass <= 3; pass++) {
-      if (pass > 1 && Date.now() - started > 100_000) break;
-      const r = await json<{ scores: Omit<ReelQA, "total" | "passes" | "issues">; evidence: string[]; issues: string[]; script: RawScript }>(
-        "reel_review",
-        REVIEW_SCHEMA,
-        [
-          { role: "system", content: `${sys}\n\n${REVIEW_RULES}` },
-          { role: "user", content: `${sourceBlock(input)}\n\nScript to review:\n${JSON.stringify(forModel(current))}` },
-        ],
-      );
-      const sc = r.scores;
-      const clamp = (v: number, max: number) => Math.max(0, Math.min(max, Math.round(v || 0)));
-      const scores = { source: clamp(sc.source, 30), voice: clamp(sc.voice, 25), hook: clamp(sc.hook, 20), duration: clamp(sc.duration, 15), caption: clamp(sc.caption, 10) };
-      const total = scores.source + scores.voice + scores.hook + scores.duration + scores.caption;
-      current = finish({ ...r.script, referenceAnalysis: current.referenceAnalysis || r.script.referenceAnalysis } as RawScript, input.language, current.scenes);
-      qa = { ...scores, total, passes: pass, issues: (r.issues || []).map(noDashes) };
-      if (total >= 95 && !qa.issues.length) break;
+  /** Web research on the topic, with sources. Failure is not fatal: the script is written without it. */
+  async function doResearch(): Promise<{ text: string; sources: { title: string; url: string }[] }> {
+    const dept = DEPARTMENTS.find((d) => d.value === input.department)?.label || "";
+    const r = await client.responses.create({
+      model,
+      tools: [{ type: "web_search" }],
+      input: `Research this topic for a short Instagram Reel by BOSS Consultancy Services, a Toronto-area company serving Tamil-speaking people in Canada (${dept} department).
+
+Topic: ${input.topic}
+What the team already gave:
+${input.sourceText.slice(0, 3000) || "(nothing)"}
+
+Search current, trustworthy Canadian (Ontario first) sources: government sites, regulators, colleges, official program pages. In plain English bullet points, give:
+1. What this is, in simple words, and who it is for.
+2. The real questions, doubts and everyday situations of people considering it.
+3. Useful general facts (requirements, how the process or work actually goes, typical workplaces or outcomes), each with its source. Note anything regulated (licences, registration, title differences such as assistant vs technician).
+4. Things that must NOT be claimed without confirmation.
+Do not invent anything. Keep it under 350 words.`,
+    });
+    const text = noDashes((r.output_text || "").trim());
+    const sources: { title: string; url: string }[] = [];
+    for (const item of r.output || []) {
+      if (item.type !== "message") continue;
+      for (const part of item.content || []) {
+        if (part.type !== "output_text") continue;
+        for (const a of part.annotations || []) {
+          if (a.type === "url_citation" && !sources.some((s) => s.url === a.url)) sources.push({ title: a.title || a.url, url: a.url });
+        }
+      }
     }
-    return { ...current, qa };
+    return { text, sources: sources.slice(0, 8) };
   }
 
   try {
     if (mode === "generate") {
-      const text = `${sourceBlock(input)}\n\n${ANALYSIS_PROMPT}`;
-      const content = input.imageDataUrl
-        ? [{ type: "text" as const, text }, { type: "image_url" as const, image_url: { url: input.imageDataUrl } }]
-        : text;
-      const raw = await json<RawScript>("reel_script", SCRIPT_SCHEMA, [
-        { role: "system", content: sys },
-        { role: "user", content },
-      ]);
-      const script = await qaLoop(finish(raw, input.language));
-      return NextResponse.json({ script });
-    }
-
-    if (mode === "review") {
-      const script = body.script as ReelScript | undefined;
-      if (!script || !Array.isArray(script.scenes)) return err("There is no script to check yet.");
-      return NextResponse.json({ script: await qaLoop(script) });
+      let found = { text: research, sources: (body.sources as { title: string; url: string }[]) || [] };
+      let researchNote = "";
+      const thin = input.sourceText.trim().length < 400;
+      if (!found.text && (body.doResearch === true || (body.doResearch !== false && thin))) {
+        try {
+          found = await doResearch();
+        } catch (e) {
+          researchNote = `Online research did not work this time (${e instanceof Error ? e.message : "unknown error"}), so the script uses only what you typed.`;
+          found = { text: "", sources: [] };
+        }
+      }
+      const b = brief(input, found.text);
+      const draft = clean(await json<ReelScript>("reel_script", SCRIPT_SCHEMA, `${b}\n\nWrite the script.`));
+      const final = clean(await json<ReelScript>("reel_script", SCRIPT_SCHEMA, `${b}\n\nDRAFT:\n${JSON.stringify(draft)}`, REVIEW));
+      return NextResponse.json({ script: final.paragraphs.length ? final : draft, research: found.text, sources: found.sources, note: researchNote });
     }
 
     if (mode === "revise") {
       const instruction = String(body.instruction || "").slice(0, 2000).trim();
       if (instruction.length < 2) return err("Say what you would like changed.");
       const script = body.script as ReelScript | undefined;
-      if (!script || !Array.isArray(script.scenes)) return err("There is no script to change yet.");
-      const sceneIndex = typeof body.sceneIndex === "number" ? body.sceneIndex : -1;
-
-      if (sceneIndex >= 0 && script.scenes[sceneIndex]) {
-        const scene = script.scenes[sceneIndex];
-        const raw = await json<Omit<Scene, "id">>("reel_scene", SCENE_SCHEMA, [
-          { role: "system", content: `${sys}\n\nYou are editing ONE scene of an existing script. Change only what the person asks, and keep every rule above.` },
-          { role: "user", content: `${sourceBlock(input)}\n\nWhole script for context:\n${JSON.stringify(forModel(script))}\n\nScene ${sceneIndex + 1} to change:\n${JSON.stringify(strip(scene))}\n\nWhat to change:\n${instruction}` },
-        ]);
-        const one = finish({ ...script, scenes: [raw] } as RawScript, input.language).scenes[0];
-        return NextResponse.json({ scene: { ...one, id: scene.id } });
+      if (!script || !Array.isArray(script.paragraphs)) return err("There is no script to change yet.");
+      const index = typeof body.paragraph === "number" ? body.paragraph : -1;
+      const b = brief(input, research);
+      if (index >= 0 && script.paragraphs[index] !== undefined) {
+        const r = await json<{ paragraph: string }>(
+          "reel_paragraph",
+          { type: "object", properties: { paragraph: { type: "string" } }, required: ["paragraph"], additionalProperties: false },
+          `${b}\n\nWHOLE SCRIPT:\n${JSON.stringify(script.paragraphs)}\n\nPARAGRAPH ${index + 1} TO CHANGE:\n${script.paragraphs[index]}\n\nWHAT TO CHANGE:\n${instruction}`,
+          "You are revising ONE paragraph of the script. Return only that paragraph, changed as asked, still linked to the paragraph before and after it. Follow every rule of the skill.",
+        );
+        return NextResponse.json({ paragraph: noDashes(r.paragraph).trim() });
       }
-
-      const raw = await json<RawScript>("reel_script", SCRIPT_SCHEMA, [
-        { role: "system", content: `${sys}\n\nYou are revising an existing script. Do exactly what the person asks, keep every rule above, and update the caption so it still mirrors the script. Keep "referenceAnalysis" as it is.` },
-        { role: "user", content: `${sourceBlock(input)}\n\nCurrent script:\n${JSON.stringify(forModel(script))}\n\nWhat to change:\n${instruction}` },
-      ]);
-      const out = finish(raw, input.language, script.scenes);
-      return NextResponse.json({ script: { ...out, qa: undefined } });
+      const out = clean(await json<ReelScript>(
+        "reel_script",
+        SCRIPT_SCHEMA,
+        `${b}\n\nCURRENT SCRIPT:\n${JSON.stringify(script)}\n\nWHAT TO CHANGE:\n${instruction}`,
+        "You are revising the script. Keep all confirmed facts and lines the team approved unless asked to remove them, and fix the flow of the whole script, not just single words. Then apply the final quality gate silently.",
+      ));
+      return NextResponse.json({ script: out });
     }
 
-    if (mode === "video-prompt") {
+    if (mode === "hooks") {
       const script = body.script as ReelScript | undefined;
       if (!script) return err("Write a script first.");
-      const completion = await client.chat.completions.create({
-        model,
-        messages: [
-          {
-            role: "system",
-            content: `You are an expert prompt writer for AI video generators (Veo, Sora, Kling, Runway).
-Turn the script into one rich, production-ready video generation prompt, in English (video tools work best in English), even when the script is in Tamil.
-Describe it shot by shot with timings: subject and action, setting, camera framing and movement, lighting, colour and visual style, mood, pacing and transitions.
-Aspect ratio 9:16 vertical. People are South Indian / Sri Lankan Tamil, in modern, bright settings. No on-screen text or logos generated by the video tool (they are added in editing).
-Return only the prompt, no preamble, no quotes. Never use long dashes.`,
-          },
-          {
-            role: "user",
-            content: `Duration: ${input.duration}\n\nScript:\n${JSON.stringify({ hook: script.hook.text, scenes: (script.scenes || []).map((s) => ({ time: s.time, say: s.dialogue, visual: s.visual, broll: s.broll })), notes: script.notes })}`,
-          },
-        ],
-      });
-      const out = String(completion.choices[0]?.message?.content || "").trim();
-      if (!out) return err("OpenAI returned no prompt. Please try again.", 502);
-      return NextResponse.json({ prompt: noDashes(out) });
+      const r = await json<{ hookOptions: Hook[] }>(
+        "reel_hooks",
+        { type: "object", properties: { hookOptions: { type: "array", items: HOOK_SCHEMA } }, required: ["hookOptions"], additionalProperties: false },
+        `${brief(input, research)}\n\nCURRENT SCRIPT:\n${JSON.stringify(script.paragraphs)}\n\nHOOKS ALREADY SEEN (do not repeat them):\n${[script.hook, ...(script.hookOptions || [])].map((h) => h.text).join("\n")}`,
+        "Write exactly 3 NEW hook options for this script, from different hook families, each a complete first spoken line that connects to the offer and has a payoff in the script.",
+      );
+      return NextResponse.json({ hookOptions: (r.hookOptions || []).slice(0, 3).map((h) => ({ text: noDashes(h.text).trim(), family: h.family })) });
     }
 
     return err("Unknown request.");

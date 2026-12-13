@@ -474,3 +474,26 @@ a.brand-mark { color: inherit; text-decoration: none; }
 .rs-hook-opts { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .rs-hook-opt { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; }
 .rs-hook-opt .pill { font-size: 11px; padding: 3px 8px; }
+
+/* reel script writer: one continuous script (BOSS skill) */
+.rs-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.rs-chip.on .rs-dot { box-shadow: 0 0 0 2px #fff; }
+.rs-inline { align-self: center; margin-right: 2px; }
+.rs-verify b { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.rs-verify ul { margin: 0; padding-left: 18px; }
+.rs-verify li .icon-btn { margin-left: 6px; padding: 1px 3px; vertical-align: middle; }
+.rs-script { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px 20px; display: flex; flex-direction: column; gap: 4px; }
+.rs-title { font: 600 20px Poppins, "Tamil Sangam MN", "Noto Sans Tamil", sans-serif; border-color: transparent; padding: 4px 8px; margin-bottom: 6px; }
+.rs-title:hover { border-color: var(--line); }
+.rs-para { position: relative; }
+.rs-para-tools { display: flex; justify-content: flex-end; align-items: center; gap: 4px; opacity: 0; transition: opacity 0.15s; margin-top: -2px; }
+.rs-para:hover .rs-para-tools, .rs-para:focus-within .rs-para-tools { opacity: 1; }
+.rs-para-tools .icon-btn { padding: 3px; }
+.rs-app .rs-bam .lat { color: #2f5f86; }
+.rs-sources { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.rs-sources a { color: var(--navy); }
+.rs-hook-opt + .rs-hook-opt { margin-top: 0; }
+@media print {
+  .rs-print h2 { font: 600 13pt Poppins, sans-serif; margin: 14pt 0 4pt; }
+  .rs-print p { margin: 0 0 9pt; font-size: 13pt; line-height: 1.7; }
+}
