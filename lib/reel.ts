@@ -27,6 +27,8 @@ export interface ReelInput {
 export interface Hook {
   text: string;
   family: string;
+  /** Ticked: printed and saved in the TXT file as a hook to try when shooting. */
+  include?: boolean;
 }
 
 export interface ReelScript {
@@ -149,7 +151,8 @@ export function scriptToText(doc: ReelDoc, withExtras = true): string {
   const sc = doc.script;
   if (!sc) return "";
   const lines = [sc.title || doc.name, "", spokenText(sc)];
-  if (withExtras && sc.hookOptions.length) lines.push("", "Other hook options:", ...sc.hookOptions.map((h, i) => `${i + 1}. ${h.text}`));
+  const picked = sc.hookOptions.filter((h) => h.include && h.text.trim());
+  if (withExtras && picked.length) lines.push("", "Other hooks to try when shooting (each replaces the first line):", ...picked.map((h, i) => `${i + 1}. ${h.text}`));
   if (withExtras && sc.verifyNotes.length) lines.push("", "Confirm before posting:", ...sc.verifyNotes.map((n) => `- ${n}`));
   return lines.join("\n").trim() + "\n";
 }

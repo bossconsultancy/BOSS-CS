@@ -420,7 +420,7 @@ export default function ReelWriter() {
     setError("");
     try {
       const { hookOptions } = await api<{ hookOptions: Hook[] }>({ mode: "hooks", input, research: doc.research || "", script: sc });
-      setScript((s) => ({ ...s, hookOptions }));
+      setScript((s) => ({ ...s, hookOptions: [...s.hookOptions.filter((h) => h.include), ...hookOptions] }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -433,11 +433,11 @@ export default function ReelWriter() {
     setScript((s) => {
       const picked = s.hookOptions[k];
       const opts = [...s.hookOptions];
-      opts[k] = s.hook;
+      opts[k] = { ...s.hook, include: picked.include };
       const first = s.paragraphs[0] || "";
       const rest = s.hook.text && first.startsWith(s.hook.text) ? first.slice(s.hook.text.length).trimStart() : first;
       const paragraphs = [`${picked.text}${rest ? ` ${rest}` : ""}`, ...s.paragraphs.slice(1)];
-      return { ...s, hook: picked, hookOptions: opts, paragraphs };
+      return { ...s, hook: { text: picked.text, family: picked.family }, hookOptions: opts, paragraphs };
     });
 
   /* ---------- library and flyers ---------- */
@@ -671,12 +671,25 @@ export default function ReelWriter() {
 
               {/* hooks */}
               <section className="rs-box no-print">
-                <Lbl icon={<Sparkles size={14} />} right={<button type="button" className="icon-btn" disabled={!!busy} onClick={moreHooks}>{busy === "hooks" ? <RefreshCw size={13} className="spin" /> : <RefreshCw size={13} />} 3 new hooks</button>}>
-                  Hook · {familyLabel(sc.hook.family)}
+                <Lbl icon={<Sparkles size={14} />} right={
+                  <>
+                    {sc.hookOptions.length ? (
+                      <button type="button" className="icon-btn" onClick={() => { const all = sc.hookOptions.every((h) => h.include); setScript((x) => ({ ...x, hookOptions: x.hookOptions.map((h) => ({ ...h, include: !all })) })); }}>
+                        <Check size={13} /> {sc.hookOptions.every((h) => h.include) ? "Untick all" : "Tick all"}
+                      </button>
+                    ) : null}
+                    <button type="button" className="icon-btn" disabled={!!busy} onClick={moreHooks} title="Ticked hooks are kept">{busy === "hooks" ? <RefreshCw size={13} className="spin" /> : <RefreshCw size={13} />} 3 new hooks</button>
+                  </>
+                }>
+                  Other hooks · the script uses {familyLabel(sc.hook.family)}
                 </Lbl>
+                <span className="field-hint">Tick the hooks you want to try when shooting. Ticked hooks go into the TXT file, the print and the teleprompter.</span>
                 {sc.hookOptions.map((h, k) => (
-                  <div key={k} className="rs-hook-opt">
-                    <span className="pill">{familyLabel(h.family)}</span>
+                  <div key={k} className={`rs-hook-opt ${h.include ? "on" : ""}`}>
+                    <label className="rs-tick" title="Include in TXT, print and teleprompter">
+                      <input type="checkbox" checked={!!h.include} onChange={(e) => setScript((x) => ({ ...x, hookOptions: x.hookOptions.map((o, m) => (m === k ? { ...o, include: e.target.checked } : o)) }))} />
+                      <span className="pill">{familyLabel(h.family)}</span>
+                    </label>
                     <Field value={h.text} onChange={(v) => setScript((x) => ({ ...x, hookOptions: x.hookOptions.map((o, m) => (m === k ? { ...o, text: v } : o)) }), `hopt-${k}`)} />
                     <button type="button" className="btn small" title="Make this the first line of the script" onClick={() => pickHook(k)}><Check size={13} /> Use this</button>
                   </div>
@@ -773,7 +786,7 @@ export default function ReelWriter() {
         </div>
       ) : null}
 
-      {prompter && sc ? <Teleprompter paragraphs={sc.paragraphs} onClose={() => setPrompter(false)} /> : null}
+      {prompter && sc ? <Teleprompter paragraphs={sc.paragraphs} hooks={sc.hookOptions.filter((h) => h.include).map((h) => h.text)} onClose={() => setPrompter(false)} /> : null}
       {toast ? <div className="toast">{toast}</div> : null}
 
       {/* print version: the script, ready to read */}
@@ -781,6 +794,13 @@ export default function ReelWriter() {
         <div className="rs-print">
           <h1>{sc.title || doc.name}</h1>
           {sc.paragraphs.map((p, i) => <p key={i}>{p}</p>)}
+          {sc.hookOptions.some((h) => h.include) ? (
+            <>
+              <h2>Other hooks to try when shooting</h2>
+              <p className="rs-print-hint">Each one replaces the first line of the script.</p>
+              <ol>{sc.hookOptions.filter((h) => h.include).map((h, k) => <li key={k}>{h.text}</li>)}</ol>
+            </>
+          ) : null}
           {sc.verifyNotes.length ? (
             <>
               <h2>Confirm before posting</h2>
@@ -795,7 +815,7 @@ export default function ReelWriter() {
 
 /* ---------------- teleprompter ---------------- */
 
-function Teleprompter({ paragraphs, onClose }: { paragraphs: string[]; onClose: () => void }) {
+function Teleprompter({ paragraphs, hooks, onClose }: { paragraphs: string[]; hooks: string[]; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(40);
@@ -846,6 +866,10 @@ function Teleprompter({ paragraphs, onClose }: { paragraphs: string[]; onClose: 
       </div>
       <div ref={box} className="rs-prompter-text tamil" style={{ fontSize: size, transform: mirror ? "scaleX(-1)" : undefined }} onWheel={() => { pos.current = 0; }}>
         <div className="rs-prompter-pad" />
+        {hooks.map((h, i) => (
+          <div key={`h${i}`} className="rs-prompter-hook"><small>Other hook {i + 1}</small><p>{h}</p></div>
+        ))}
+        {hooks.length ? <small className="rs-prompter-mark">Script</small> : null}
         {paragraphs.map((p, i) => <p key={i}>{p}</p>)}
         <div className="rs-prompter-pad" />
       </div>
