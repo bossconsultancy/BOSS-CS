@@ -25,12 +25,30 @@ export interface ReelInput {
   format: string;
   /** Scenes the person wants, one per line, in order. */
   scenePlan: string;
+  /** Transcript or description of a reference Reel to reverse-engineer. */
+  refTranscript: string;
+  /** Single CAPS comment word, the thing that gets sent, and whether the automation really works. */
+  commentWord: string;
+  commentGives: string;
+  commentReady: boolean;
+}
+
+/** QA gate from the reels-scripting method: source 30, voice 25, hook and structure 20, duration 15, caption/CTA 10. */
+export interface ReelQA {
+  source: number;
+  voice: number;
+  hook: number;
+  duration: number;
+  caption: number;
+  total: number;
+  passes: number;
+  issues: string[];
 }
 
 export const SECTIONS = ["hook", "intro", "point", "story", "proof", "offer", "cta", "outro"] as const;
 export type SectionKind = (typeof SECTIONS)[number];
 
-export const HOOK_TYPES = ["question", "shocking_stat", "story", "pain_point", "bold_claim", "myth_buster"] as const;
+export const HOOK_TYPES = ["question", "shocking_fact"] as const;
 
 export interface Scene {
   id: string;
@@ -45,12 +63,19 @@ export interface Scene {
 export interface ReelScript {
   titles: string[];
   hook: { text: string; type: string };
+  /** 3 other strong hooks to swap in. */
+  hookOptions?: { text: string; type: string }[];
   scenes: Scene[];
   cta: string;
   caption: string;
   hashtags: string[];
   music: string;
   notes: string;
+  /** Analysis of the reference Reel (hook, word count, structure, key insight), in English for the team. */
+  referenceAnalysis?: string;
+  /** Single CAPS word, or "" when no working comment automation. */
+  commentTrigger?: string;
+  qa?: ReelQA;
 }
 
 export interface ReelDoc {
@@ -67,11 +92,11 @@ export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().to
 export const DEFAULT_INPUT: ReelInput = {
   topic: "",
   platform: "reels",
-  duration: "60s",
+  duration: "45s",
   tone: "friendly",
   hookStyle: "auto",
   language: "ta",
-  tamilStyle: "formal",
+  tamilStyle: "spoken",
   audience: "",
   keyMessage: "",
   sourceText: "",
@@ -79,6 +104,10 @@ export const DEFAULT_INPUT: ReelInput = {
   imageDataUrl: "",
   format: "talking",
   scenePlan: "",
+  refTranscript: "",
+  commentWord: "",
+  commentGives: "",
+  commentReady: false,
 };
 
 export function blankDoc(): ReelDoc {
@@ -102,12 +131,8 @@ export const FORMATS: Opt[] = [
 ];
 
 export const DURATIONS: Opt[] = [
-  { value: "15s", label: "15s", ta: "15 விநாடி" },
   { value: "30s", label: "30s", ta: "30 விநாடி" },
-  { value: "60s", label: "60s", ta: "1 நிமிடம்" },
-  { value: "90s", label: "90s", ta: "1.5 நிமிடம்" },
-  { value: "3min", label: "3 min", ta: "3 நிமிடம்" },
-  { value: "5min", label: "5 min", ta: "5 நிமிடம்" },
+  { value: "45s", label: "45s", ta: "45 விநாடி" },
 ];
 
 export const TONES: Opt[] = [
@@ -120,13 +145,9 @@ export const TONES: Opt[] = [
 ];
 
 export const HOOK_STYLES: Opt[] = [
-  { value: "auto", label: "Let AI pick", ta: "தானாக" },
-  { value: "question", label: "Question", ta: "கேள்வி" },
-  { value: "shocking_stat", label: "Surprising fact", ta: "வியப்பூட்டும் உண்மை" },
-  { value: "story", label: "Story", ta: "கதை" },
-  { value: "pain_point", label: "Pain point", ta: "சிக்கல்" },
-  { value: "bold_claim", label: "Bold claim", ta: "துணிச்சலான கூற்று" },
-  { value: "myth_buster", label: "Myth buster", ta: "தவறான நம்பிக்கை" },
+  { value: "auto", label: "Let AI pick", ta: "" },
+  { value: "question", label: "Question", ta: "" },
+  { value: "shocking_fact", label: "Shocking fact", ta: "" },
 ];
 
 export const SECTION_LABELS: Record<SectionKind, { ta: string; en: string; tone: string }> = {
@@ -141,6 +162,12 @@ export const SECTION_LABELS: Record<SectionKind, { ta: string; en: string; tone:
 };
 
 export const HOOK_LABELS: Record<string, string> = {
+  shocking_fact: "Shocking fact",
+  changed_forever: "This changed… forever",
+  negative_flip: "Negative flip",
+  capability: "Capability statement",
+  fact: "Fact",
+  name_drop: "Name drop",
   question: "கேள்வி (Question)",
   shocking_stat: "வியப்பூட்டும் உண்மை (Surprising fact)",
   story: "கதை (Story)",
@@ -151,7 +178,7 @@ export const HOOK_LABELS: Record<string, string> = {
 
 /** Seconds for each duration choice. */
 export function durationSeconds(d: string): number {
-  return { "15s": 15, "30s": 30, "60s": 60, "90s": 90, "3min": 180, "5min": 300 }[d] ?? 60;
+  return { "15s": 15, "30s": 30, "45s": 45, "60s": 60, "90s": 90, "3min": 180, "5min": 300 }[d] ?? 60;
 }
 
 /** Spoken pace: Tamil words are long, so fewer words per second than English. */
@@ -260,6 +287,7 @@ export function mapScript(sc: ReelScript, f: (s: string) => string): ReelScript 
     ...sc,
     titles: sc.titles.map(f),
     hook: { ...sc.hook, text: f(sc.hook.text) },
+    hookOptions: (sc.hookOptions || []).map((h) => ({ ...h, text: f(h.text) })),
     scenes: sc.scenes.map((s) => ({ ...s, dialogue: f(s.dialogue), onScreenText: f(s.onScreenText), visual: f(s.visual), broll: f(s.broll) })),
     cta: f(sc.cta),
     caption: f(sc.caption),
@@ -286,6 +314,7 @@ export function scriptToText(doc: ReelDoc): string {
   const lines: string[] = [];
   lines.push(sc.titles[0] || doc.name, "");
   lines.push(`${L("ஈர்ப்பு", "Hook")}: ${sc.hook.text}`, "");
+  if (sc.hookOptions?.length) lines.push("Other hook options:", ...sc.hookOptions.map((h, i) => `${i + 1}. ${h.text}`), "");
   sc.scenes.forEach((s, i) => {
     const lab = SECTION_LABELS[s.section] || SECTION_LABELS.point;
     lines.push(`[${s.time}] ${i + 1}. ${ta ? `${lab.ta} (${lab.en})` : lab.en}`);
@@ -298,7 +327,9 @@ export function scriptToText(doc: ReelDoc): string {
   lines.push(`${L("அழைப்பு", "CTA")}: ${sc.cta}`, "");
   if (sc.caption) lines.push(`${L("பதிவு விளக்கம்", "Caption")}:`, sc.caption, "");
   if (sc.hashtags.length) lines.push(sc.hashtags.map((h) => `#${h.replace(/^#/, "")}`).join(" "), "");
-  if (sc.music) lines.push(`${L("இசை", "Music")}: ${sc.music}`);
+  if (sc.commentTrigger) lines.push(`Comment trigger: ${sc.commentTrigger}`);
+  if (sc.notes) lines.push(`${L("காட்சிக் குறிப்புகள்", "Visual notes")}: ${sc.notes}`);
+  if (sc.qa) lines.push(`QA: ${sc.qa.total}/100${sc.qa.total >= 95 && !sc.qa.issues.length ? " (ready)" : " (draft)"}`);
   return lines.join("\n").trim() + "\n";
 }
 

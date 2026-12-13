@@ -10,13 +10,13 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { createStore, del, entries, get, set } from "idb-keyval";
 import {
   ArrowDown, ArrowLeft, ArrowUp, BookOpen, Check, ClipboardCopy, Clock, Copy, Eye, FileDown, FileUp, Film, FolderOpen, Hash,
-  ImagePlus, Lightbulb, Megaphone, Monitor, Music2, Pause, Play, Plus, Printer, Redo2, RefreshCw, Sparkles, Trash2,
+  Lightbulb, Megaphone, Monitor, Pause, Play, Plus, Printer, Redo2, RefreshCw, Sparkles, Trash2,
   Type, Undo2, Wand2, X, LayoutTemplate,
 } from "lucide-react";
 import {
-  DURATIONS, FORMATS, HOOK_LABELS, HOOK_STYLES, IDEAS, PLATFORMS, SECTIONS, SECTION_LABELS, TONES, blankDoc, bracketEnglish,
+  DURATIONS, HOOK_LABELS, HOOK_STYLES, PLATFORMS, SECTIONS, SECTION_LABELS, blankDoc, bracketEnglish,
   durationSeconds, mapScript, retime, scriptStrings, scriptToText, baminiPieces, fromBaminiText, scriptToBaminiText, speakSeconds, unbracketed, uid,
-  type Idea, type ReelDoc, type ReelInput, type ReelScript, type Scene, type SectionKind,
+  type ReelDoc, type ReelInput, type ReelScript, type Scene, type SectionKind,
 } from "@/lib/reel";
 import { listProjects, loadProject } from "@/lib/storage";
 import { getStatus, teamList, teamLoad } from "@/lib/teamApi";
@@ -199,25 +199,6 @@ function flyerToText(c: FlyerContent): string {
   return out.join("\n\n");
 }
 
-async function shrinkImage(file: File): Promise<string> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((res, rej) => {
-      const i = new Image();
-      i.onload = () => res(i);
-      i.onerror = rej;
-      i.src = url;
-    });
-    const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
-    const c = document.createElement("canvas");
-    c.width = Math.round(img.width * scale);
-    c.height = Math.round(img.height * scale);
-    c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
-    return c.toDataURL("image/jpeg", 0.85);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
 
 function download(name: string, text: string, type = "text/plain;charset=utf-8") {
   const a = document.createElement("a");
@@ -262,6 +243,18 @@ export default function ReelWriter() {
   const [flyers, setFlyers] = useState<{ id: string; name: string; cloud: boolean }[] | null>(null);
   const [showIdeas, setShowIdeas] = useState(true);
   const [bamini, setBamini] = useState(true);
+  const [voice, setVoice] = useState("");
+  useEffect(() => {
+    try {
+      setVoice(localStorage.getItem("boss-reel-voice") || "");
+    } catch {}
+  }, []);
+  const saveVoice = (v: string) => {
+    setVoice(v);
+    try {
+      localStorage.setItem("boss-reel-voice", v);
+    } catch {}
+  };
   useEffect(() => {
     try {
       setBamini(localStorage.getItem("boss-reel-typing") !== "unicode");
@@ -274,7 +267,6 @@ export default function ReelWriter() {
     } catch {}
   };
   const importRef = useRef<HTMLInputElement>(null);
-  const imageRef = useRef<HTMLInputElement>(null);
 
   const flash = (t: string) => {
     setToast(t);
@@ -383,7 +375,8 @@ export default function ReelWriter() {
   const L = (t: string, e: string) => (ta ? `${t} (${e})` : e);
 
   const setInput = <K extends keyof ReelInput>(k: K, v: ReelInput[K]) => change((d) => ({ ...d, input: { ...d.input, [k]: v } }), `in-${k}`);
-  const setScript = (fn: (s: ReelScript) => ReelScript, key = "") => change((d) => (d.script ? { ...d, script: fn(d.script) } : d), key);
+  /** Any hand edit means the QA score no longer describes the script, so it is cleared until checked again. */
+  const setScript = (fn: (s: ReelScript) => ReelScript, key = "") => change((d) => (d.script ? { ...d, script: { ...fn(d.script), qa: undefined } } : d), key);
   const setScene = (i: number, patch: Partial<Scene>, key = "") =>
     setScript((s) => ({ ...s, scenes: s.scenes.map((x, j) => (j === i ? { ...x, ...patch } : x)) }), key);
 
@@ -393,7 +386,7 @@ export default function ReelWriter() {
     setBusy("generate");
     setError("");
     try {
-      const { script } = await api<{ script: ReelScript }>({ mode: "generate", input });
+      const { script } = await api<{ script: ReelScript }>({ mode: "generate", input, voice });
       change((d) => ({ ...d, script, videoPrompt: "", name: d.name === "Untitled reel script" || !d.script ? script.titles[0] || d.input.topic || d.name : d.name }));
       setShowIdeas(false);
     } catch (e) {
@@ -408,10 +401,24 @@ export default function ReelWriter() {
     setBusy("revise");
     setError("");
     try {
-      const { script } = await api<{ script: ReelScript }>({ mode: "revise", input: { ...input, imageDataUrl: "" }, script: sc, instruction });
+      const { script } = await api<{ script: ReelScript }>({ mode: "revise", input: { ...input, imageDataUrl: "" }, voice, script: sc, instruction });
       change((d) => ({ ...d, script }));
       setRevise("");
       flash("Updated");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const runQA = async () => {
+    if (!sc) return;
+    setBusy("qa");
+    setError("");
+    try {
+      const { script } = await api<{ script: ReelScript }>({ mode: "review", input: { ...input, imageDataUrl: "" }, voice, script: sc });
+      change((d) => ({ ...d, script }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -424,7 +431,7 @@ export default function ReelWriter() {
     setBusy(`scene-${i}`);
     setError("");
     try {
-      const { scene } = await api<{ scene: Scene }>({ mode: "revise", input: { ...input, imageDataUrl: "" }, script: sc, sceneIndex: i, instruction: askText });
+      const { scene } = await api<{ scene: Scene }>({ mode: "revise", input: { ...input, imageDataUrl: "" }, voice, script: sc, sceneIndex: i, instruction: askText });
       setScene(i, scene);
       setAskScene(null);
       setAskText("");
@@ -489,10 +496,6 @@ export default function ReelWriter() {
     flash("Flyer details added");
   };
 
-  const applyIdea = (idea: Idea) => {
-    change((d) => ({ ...d, input: { ...d.input, ...idea.values, topic: idea.topic, audience: idea.audience } }));
-    document.getElementById("rs-topic")?.focus();
-  };
 
   /* ---------- derived ---------- */
 
@@ -555,39 +558,43 @@ export default function ReelWriter() {
         {/* ---------------- settings ---------------- */}
         <aside className="sidebar rs-side">
           <div className="panel-scroll">
-            <div className={`card ${showIdeas ? "open" : ""}`}>
-              <div className="card-head">
-                <button type="button" className="card-toggle" onClick={() => setShowIdeas(!showIdeas)} aria-expanded={showIdeas}>
-                  <span className="chev">{showIdeas ? "▾" : "▸"}</span> Ideas to start from
-                </button>
+            <div className="card open">
+              <div className="card-body">
+                <span className="h3">1. Reference Reel</span>
+                <span className="field-hint">A Reel whose format you want to copy. Paste its words (transcript) or describe it. The AI studies the hook, word count and structure, and mirrors them. It cannot open the link itself.</span>
+                <label className="field">
+                  <span className="field-label">Reel link</span>
+                  <input className="input" value={input.videoUrl} placeholder="https://www.instagram.com/reel/…" onChange={(e) => setInput("videoUrl", e.target.value)} />
+                </label>
+                <label className="field">
+                  <span className="field-label">Transcript or description</span>
+                  <textarea className="input tamil" rows={4} value={input.refTranscript || ""} placeholder="Paste every word said in the Reel, with times if you have them" onChange={(e) => setInput("refTranscript", e.target.value)} />
+                </label>
               </div>
-              {showIdeas ? (
-                <div className="card-body">
-                  <div className="rs-ideas">
-                    {IDEAS.map((idea) => (
-                      <button key={idea.id} type="button" className="rs-idea" onClick={() => applyIdea(idea)} title={idea.topic}>
-                        <span className="rs-idea-shot" style={{ background: `linear-gradient(135deg, ${idea.colors[0]}, ${idea.colors[1]})` }}>
-                          <span className="rs-phone"><em>{idea.emoji}</em><b className="tamil">{idea.headline}</b></span>
-                        </span>
-                        <span className="rs-idea-title tamil">{idea.topic}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
             </div>
 
             <div className="card open">
               <div className="card-body">
+                <span className="h3">2. What the Reel is about</span>
                 <label className="field">
-                  <span className="field-label">Topic / idea <span>{ta ? <span className="tamil">தலைப்பு</span> : null}</span></span>
+                  <span className="field-label">Topic <span>{ta ? <span className="tamil">தலைப்பு</span> : null}</span></span>
                   {bam ? (
                     <BaminiField id="rs-topic" className="boxed" value={input.topic} placeholder="Topic, typed in Bamini" onChange={(v) => setInput("topic", v)} />
                   ) : (
                     <textarea id="rs-topic" className="input tamil" rows={2} value={input.topic} placeholder={ta ? "எ.கா. தனிப்பட்ட ஆதரவுப் பணியாளர் (PSW) படிப்பு ஏன் நல்ல தேர்வு" : "e.g. Why the PSW course is a smart career move"} onChange={(e) => setInput("topic", e.target.value)} />
                   )}
                 </label>
-
+                <div className="field">
+                  <span className="field-label">Use a flyer</span>
+                  <select className="input" value="" onFocus={() => flyers === null && loadFlyers()} onMouseDown={() => flyers === null && loadFlyers()} onChange={(e) => e.target.value && pickFlyer(e.target.value)}>
+                    <option value="">{flyers === null ? "Choose a flyer…" : flyers.length ? "Choose a flyer…" : "No saved flyers yet"}</option>
+                    {(flyers || []).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                  </select>
+                </div>
+                <label className="field">
+                  <span className="field-label">Source content (the only place facts come from)</span>
+                  <textarea className="input tamil" rows={5} value={input.sourceText} placeholder="Paste the course details, newsletter section or notes" onChange={(e) => setInput("sourceText", e.target.value)} />
+                </label>
                 <div className="field">
                   <span className="field-label">Script language</span>
                   <div className="rs-chips">
@@ -610,74 +617,42 @@ export default function ReelWriter() {
                   ) : null}
                 </div>
 
-                <div className="field"><span className="field-label">Script type</span><Chips options={FORMATS} value={input.format || "talking"} onChange={(v) => setInput("format", v)} ta={false} /></div>
-                <div className="field"><span className="field-label">Platform</span><Chips options={PLATFORMS} value={input.platform} onChange={(v) => setInput("platform", v)} ta={false} /></div>
-                <div className="field"><span className="field-label">Length</span><Chips options={DURATIONS} value={input.duration} onChange={(v) => setInput("duration", v)} ta={false} /></div>
-                <div className="field"><span className="field-label">Tone</span><Chips options={TONES} value={input.tone} onChange={(v) => setInput("tone", v)} ta={false} /></div>
-                <div className="field"><span className="field-label">Hook style</span><Chips options={HOOK_STYLES} value={input.hookStyle} onChange={(v) => setInput("hookStyle", v)} ta={false} /></div>
-
-                <label className="field">
-                  <span className="field-label">Scenes you want (optional)</span>
-                  {bam ? <BaminiField className="boxed" value={input.scenePlan || ""} placeholder="One scene per line, typed in Bamini" onChange={(v) => setInput("scenePlan", v)} /> : <textarea className="input tamil" rows={4} value={input.scenePlan || ""} placeholder={ta ? "ஒரு வரிக்கு ஒரு காட்சி, எ.கா.\nமாவு பிசைதல்\nமேல் பொருட்கள் சேர்த்தல்\nஅடுப்பில் சுடுதல்\nஇறுதிக் காட்சி" : "One scene per line, e.g.\nMaking the dough\nAdding toppings\nBaking\nThe final reveal"} onChange={(e) => setInput("scenePlan", e.target.value)} />}
-                  <span className="field-hint">The script follows these in order, after the hook. Leave empty and the AI plans the scenes.</span>
-                </label>
-                <label className="field">
-                  <span className="field-label">Who is it for?</span>
-                  {bam ? <BaminiField className="boxed one" value={input.audience} placeholder="Who it is for, typed in Bamini" onChange={(v) => setInput("audience", v)} /> : <input className="input tamil" value={input.audience} placeholder={ta ? "எ.கா. கனடாவில் வேலை தேடும் தமிழர்கள்" : "e.g. Tamil newcomers in Canada looking for work"} onChange={(e) => setInput("audience", e.target.value)} />}
-                </label>
-                <label className="field">
-                  <span className="field-label">Key message</span>
-                  {bam ? <BaminiField className="boxed" value={input.keyMessage} placeholder="Key message, typed in Bamini" onChange={(v) => setInput("keyMessage", v)} /> : <textarea className="input tamil" rows={2} value={input.keyMessage} placeholder={ta ? "பார்ப்பவர் நினைவில் வைக்க வேண்டிய ஒரு செய்தி" : "The one thing viewers should remember"} onChange={(e) => setInput("keyMessage", e.target.value)} />}
-                </label>
+                <div className="field"><span className="field-label">Length</span><Chips options={DURATIONS} value={input.duration === "30s" ? "30s" : "45s"} onChange={(v) => setInput("duration", v)} ta={false} /></div>
+                <div className="field"><span className="field-label">Hook format</span><Chips options={HOOK_STYLES} value={HOOK_STYLES.some((h) => h.value === input.hookStyle) ? input.hookStyle : "auto"} onChange={(v) => setInput("hookStyle", v)} ta={false} /></div>
               </div>
             </div>
 
             <div className="card open">
               <div className="card-body">
-                <span className="h3">Reference material</span>
-                <span className="field-hint">The script only uses facts from here. Nothing is made up.</span>
-                <div className="field">
-                  <span className="field-label">Use a flyer</span>
-                  <select className="input" value="" onFocus={() => flyers === null && loadFlyers()} onMouseDown={() => flyers === null && loadFlyers()} onChange={(e) => e.target.value && pickFlyer(e.target.value)}>
-                    <option value="">{flyers === null ? "Choose a flyer…" : flyers.length ? "Choose a flyer…" : "No saved flyers yet"}</option>
-                    {(flyers || []).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                  </select>
+                <span className="h3">3. Comment trigger (optional)</span>
+                <span className="field-hint">Only for a real thing you send, with a comment automation that already works. Otherwise the Reel ends with a plain next step and promises nothing.</span>
+                <div className="grid2">
+                  <label className="field">
+                    <span className="field-label">One word</span>
+                    <input className="input" value={input.commentWord || ""} placeholder="e.g. GUIDE" onChange={(e) => setInput("commentWord", e.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase())} />
+                  </label>
+                  <label className="field">
+                    <span className="field-label">What you send</span>
+                    <input className="input" value={input.commentGives || ""} placeholder="e.g. the course brochure" onChange={(e) => setInput("commentGives", e.target.value)} />
+                  </label>
                 </div>
-                <label className="field">
-                  <span className="field-label">Paste course details, a web page or notes</span>
-                  <textarea className="input tamil" rows={5} value={input.sourceText} onChange={(e) => setInput("sourceText", e.target.value)} />
-                </label>
-                <label className="field">
-                  <span className="field-label">Reference video link</span>
-                  <input className="input" value={input.videoUrl} placeholder="https://www.instagram.com/reel/…" onChange={(e) => setInput("videoUrl", e.target.value)} />
-                  <span className="field-hint">Noted for context. The AI cannot watch the video.</span>
-                </label>
-                <input ref={imageRef} type="file" accept="image/*" hidden onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!f) return;
-                  try {
-                    setInput("imageDataUrl", await shrinkImage(f));
-                  } catch {
-                    setError("Could not read that image.");
-                  }
-                }} />
-                {input.imageDataUrl ? (
-                  <div className="rs-thumb">
-                    <img src={input.imageDataUrl} alt="" />
-                    <button type="button" className="btn small" onClick={() => setInput("imageDataUrl", "")}><X size={14} /> Remove image</button>
-                  </div>
-                ) : (
-                  <button type="button" className="btn small" onClick={() => imageRef.current?.click()}><ImagePlus size={14} /> Add a reference image</button>
-                )}
+                <label className="toggle"><input type="checkbox" checked={!!input.commentReady} onChange={(e) => setInput("commentReady", e.target.checked)} /> The automation is set up and works</label>
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="card-body">
+                <span className="h3">Voice and about us</span>
+                <span className="field-hint">Who BOSS is, who you talk to, how you sound, words to use or avoid. Saved on this computer and used for every script.</span>
+                <textarea className="input tamil" rows={6} value={voice} placeholder="e.g. BOSS Consultancy Services, Scarborough. We help Tamil newcomers in Canada with courses, jobs and immigration. We sound like a helpful older brother: warm, direct, no hype." onChange={(e) => saveVoice(e.target.value)} />
               </div>
             </div>
 
             <button type="button" className="btn primary wide" disabled={busy === "generate" || (input.topic.trim().length < 3 && input.sourceText.trim().length < 20)} onClick={generate}>
               {busy === "generate" ? <RefreshCw size={16} className="spin" /> : <Sparkles size={16} />}
-              {busy === "generate" ? "Writing the script…" : sc ? "Write a new script" : "Write the script"}
+              {busy === "generate" ? "Writing and checking… up to 2 minutes" : sc ? "Write a new script" : "Write the script"}
             </button>
-            {sc ? <p className="note">Writing again replaces the script on the right. Undo brings the old one back.</p> : null}
+            <p className="note">Every script is checked and fixed by a second AI pass (up to 3 rounds) and scored out of 100. It is marked ready at 95 or more.</p>
           </div>
         </aside>
 
@@ -690,9 +665,8 @@ export default function ReelWriter() {
           {!sc ? (
             <div className="rs-empty rs-wide">
               <Film size={36} />
-              <h2>Hook-first scripts for Reels, Shorts and more</h2>
-              <p className="tamil">தலைப்பைத் தட்டச்சு செய்யுங்கள் அல்லது ஒரு யோசனையைத் தேர்ந்தெடுங்கள். முதல் 3 விநாடியில் ஈர்ப்பு, காட்சிக்குக் காட்சி பேச்சு, திரை எழுத்து, துணைக் காட்சி (B-roll), அழைப்பு (CTA), விளக்கம் (Caption), குறிச்சொற்கள் (Hashtags) அனைத்தும் கிடைக்கும்.</p>
-              <p>Pick a topic or an idea on the left and press <b>Write the script</b>. You get the hook, scene by scene voice-over, on-screen text, visuals and B-roll, the call to action, a caption and hashtags. Every line can be edited.</p>
+              <h2>Reel scripts: hook, 2 points, CTA</h2>
+              <p>Paste a Reel you like (optional), add your topic and source content, and press <b>Write the script</b>. You get a 30 to 45 second script with the hook in the first 3 seconds, 2 key points, a call to action and a caption that mirrors the script, checked against a 95/100 quality gate. Every line can be edited.</p>
             </div>
           ) : (
             <div className="rs-doc rs-wide">
@@ -705,7 +679,16 @@ export default function ReelWriter() {
                     <button type="button" className={`rs-chip ${!bamini ? "on" : ""}`} onClick={() => setTyping(false)}>Unicode</button>
                   </span>
                 ) : null}
-                <span className="pill">{PLATFORMS.find((p) => p.value === input.platform)?.label}</span>
+                {sc.qa ? (
+                  <span className={`pill ${sc.qa.total >= 95 && !sc.qa.issues.length ? "ok" : "bad"}`} title={`Source ${sc.qa.source}/30 · Voice ${sc.qa.voice}/25 · Hook and structure ${sc.qa.hook}/20 · Duration ${sc.qa.duration}/15 · Caption/CTA ${sc.qa.caption}/10 · ${sc.qa.passes} pass${sc.qa.passes === 1 ? "" : "es"}`}>
+                    {sc.qa.total >= 95 && !sc.qa.issues.length ? <Check size={13} /> : null} QA {sc.qa.total}/100 {sc.qa.total >= 95 && !sc.qa.issues.length ? "ready" : "draft"}
+                  </span>
+                ) : (
+                  <span className="pill" title="The QA check runs after writing. Edits and changes clear it.">Not checked</span>
+                )}
+                <button type="button" className="btn small" disabled={!!busy} onClick={runQA}>
+                  {busy === "qa" ? <RefreshCw size={13} className="spin" /> : <Check size={13} />} {busy === "qa" ? "Checking…" : "Run QA check"}
+                </button>
                 <span className={`pill ${Math.abs(spoken - target) <= Math.max(5, target * 0.2) ? "ok" : "bad"}`} title="Estimated from the number of spoken words">
                   <Clock size={13} /> about {spoken}s spoken, target {target}s
                 </span>
@@ -720,6 +703,20 @@ export default function ReelWriter() {
                   )
                 ) : null}
               </div>
+
+              {sc.qa && (sc.qa.issues.length || sc.qa.total < 95) ? (
+                <div className="note warn no-print">
+                  <b>Draft, not ready yet ({sc.qa.total}/100).</b> Source {sc.qa.source}/30, voice {sc.qa.voice}/25, hook and structure {sc.qa.hook}/20, duration {sc.qa.duration}/15, caption and CTA {sc.qa.caption}/10.
+                  {sc.qa.issues.length ? <ul className="rs-issues">{sc.qa.issues.map((x, k) => <li key={k}>{x}</li>)}</ul> : null}
+                </div>
+              ) : null}
+
+              {sc.referenceAnalysis ? (
+                <details className="rs-box rs-analysis no-print">
+                  <summary className="rs-lbl"><Lightbulb size={14} /> Reference Reel analysis</summary>
+                  <pre>{sc.referenceAnalysis}</pre>
+                </details>
+              ) : null}
 
               {/* revise all */}
               <div className="card rs-revise no-print">
@@ -755,11 +752,30 @@ export default function ReelWriter() {
 
                 <div className="rs-hook">
                   <div className="rs-lbl">
-                    <Megaphone size={14} /> {L("ஈர்ப்பு", "Hook")} · {ta ? HOOK_LABELS[sc.hook.type] || sc.hook.type : sc.hook.type.replace("_", " ")}
+                    <Megaphone size={14} /> {L("ஈர்ப்பு", "Hook")} · {HOOK_LABELS[sc.hook.type] || sc.hook.type.replace("_", " ")}
                   </div>
                   <Field big value={sc.hook.text} onChange={(v) => setScript((s) => ({ ...s, hook: { ...s.hook, text: v } }), "hook")} />
                   <span className="field-hint">The first 3 seconds. The first scene below is what is actually said.</span>
                 </div>
+
+                {(sc.hookOptions || []).length ? (
+                  <div className="rs-hook-opts">
+                    <div className="rs-lbl"><Sparkles size={14} /> 3 other hook options</div>
+                    {(sc.hookOptions || []).map((h, k) => (
+                      <div key={k} className="rs-hook-opt">
+                        <span className="pill">{HOOK_LABELS[h.type] || h.type.replace("_", " ")}</span>
+                        <Field value={h.text} onChange={(v) => setScript((x) => ({ ...x, hookOptions: (x.hookOptions || []).map((o, m) => (m === k ? { ...o, text: v } : o)) }), `hopt-${k}`)} />
+                        <button type="button" className="btn small no-print" title="Make this the hook, and the first spoken line" onClick={() => setScript((x) => {
+                          const opts = [...(x.hookOptions || [])];
+                          const picked = opts[k];
+                          opts[k] = x.hook;
+                          const scenes = x.scenes.map((sn, m) => (m === 0 && sn.section === "hook" ? { ...sn, dialogue: picked.text } : sn));
+                          return { ...x, hook: picked, hookOptions: opts, scenes };
+                        })}><Check size={13} /> Use this</button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </section>
 
               {/* scenes */}
@@ -834,11 +850,12 @@ export default function ReelWriter() {
 
               <div className="rs-two">
                 <section className="rs-box">
-                  <div className="rs-lbl"><Music2 size={14} /> {L("பின்னணி இசை", "Music")}</div>
-                  <Field value={sc.music} onChange={(v) => setScript((s) => ({ ...s, music: v }), "music")} />
+                  <div className="rs-lbl"><Hash size={14} /> Comment trigger</div>
+                  <input className="input" value={sc.commentTrigger || ""} placeholder="Not used" onChange={(e) => setScript((s) => ({ ...s, commentTrigger: e.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase() }), "trigger")} />
+                  <span className="field-hint">{sc.commentTrigger ? `Only works if your automation sends: ${input.commentGives || "(say what it sends on the left)"}` : "No comment automation, so the Reel ends with a plain next step."}</span>
                 </section>
                 <section className="rs-box">
-                  <div className="rs-lbl"><Lightbulb size={14} /> {L("பார்வையாளரைத் தக்கவைக்கும் உத்திகள்", "Retention notes")}</div>
+                  <div className="rs-lbl"><Lightbulb size={14} /> {L("காட்சிக் குறிப்புகள்", "Visual notes")}</div>
                   <Field value={sc.notes} onChange={(v) => setScript((s) => ({ ...s, notes: v }), "notes")} />
                 </section>
               </div>
@@ -943,7 +960,7 @@ export default function ReelWriter() {
           <p><b>{L("அழைப்பு", "CTA")}:</b> {sc.cta}</p>
           <p><b>{L("பதிவு விளக்கம்", "Caption")}:</b> {sc.caption}</p>
           <p>{sc.hashtags.map((h) => `#${h}`).join(" ")}</p>
-          {sc.music ? <p><b>{L("இசை", "Music")}:</b> {sc.music}</p> : null}
+          {sc.notes ? <p><b>{L("காட்சிக் குறிப்புகள்", "Visual notes")}:</b> {sc.notes}</p> : null}
         </div>
       ) : null}
     </div>

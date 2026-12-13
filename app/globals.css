@@ -468,3 +468,9 @@ a.brand-mark { color: inherit; text-decoration: none; }
 .rs-cta .rs-bam { color: #fff; font-size: 21px; }
 .rs-typing { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .rs-typing .rs-chip { padding: 4px 10px; }
+.rs-issues { margin: 6px 0 0; padding-left: 18px; }
+.rs-analysis summary { cursor: pointer; }
+.rs-analysis pre { white-space: pre-wrap; font: 13px/1.55 "DM Sans", sans-serif; margin: 8px 0 0; color: var(--navy); }
+.rs-hook-opts { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.rs-hook-opt { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; }
+.rs-hook-opt .pill { font-size: 11px; padding: 3px 8px; }
