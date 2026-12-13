@@ -27,7 +27,7 @@ export async function PUT(req: Request, { params }: Ctx) {
   const { id } = await params;
   const bad = guard(id);
   if (bad) return bad;
-  let body: { project?: Project; etag?: string | null; latest?: boolean };
+  let body: { project?: Project; etag?: string | null };
   try {
     body = await req.json();
   } catch {
@@ -38,8 +38,7 @@ export async function PUT(req: Request, { params }: Ctx) {
     return NextResponse.json({ error: "This is not a valid flyer." }, { status: 400 });
   }
   try {
-    // latest: always keep the newest save (like Google Docs), no conflict questions
-    const saved = await saveCloudProject(project, body.etag || null, body.latest === true);
+    const saved = await saveCloudProject(project, body.etag || null);
     return NextResponse.json(saved);
   } catch (e) {
     if (e instanceof ConflictError) return NextResponse.json({ conflict: true, current: e.current }, { status: 409 });
