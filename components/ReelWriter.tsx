@@ -227,6 +227,7 @@ export default function ReelWriter() {
   const [prompter, setPrompter] = useState(false);
   const [flyers, setFlyers] = useState<{ id: string; name: string; cloud: boolean }[] | null>(null);
   const [research, setResearch] = useState(true);
+  const [qualityPass, setQualityPass] = useState(true);
   const [bamini, setBamini] = useState(true);
   const importRef = useRef<HTMLInputElement>(null);
 
@@ -240,6 +241,7 @@ export default function ReelWriter() {
     try {
       setBamini(localStorage.getItem("boss-reel-typing") !== "unicode");
       setResearch(localStorage.getItem("boss-reel-research") !== "off");
+      setQualityPass(localStorage.getItem("boss-reel-quality") !== "off");
     } catch {}
     return () => document.documentElement.classList.remove("rs-page");
   }, []);
@@ -372,6 +374,7 @@ export default function ReelWriter() {
         mode: "generate",
         input,
         doResearch: research,
+        qualityPass,
       });
       change((d) => ({ ...d, script: r.script, research: r.research, sources: r.sources, name: d.name === "Untitled reel script" || !d.script ? r.script.title || d.input.topic || d.name : d.name }));
       if (r.note) setError(r.note);
@@ -559,7 +562,11 @@ export default function ReelWriter() {
                   <input type="checkbox" checked={research} onChange={(e) => setResearchOn(e.target.checked)} />
                   <Globe size={14} /> Research the topic online first
                 </label>
-                <span className="field-hint">Uses your OpenAI connection to read current Canadian sources, so even a one-line topic gets a good script. Research is background only: BOSS's own duration, fees, dates and placements must come from your facts, otherwise they appear as notes to confirm.</span>
+                <label className="toggle">
+                  <input type="checkbox" checked={qualityPass} onChange={(e) => { setQualityPass(e.target.checked); try { localStorage.setItem("boss-reel-quality", e.target.checked ? "on" : "off"); } catch {} }} />
+                  <Check size={14} /> Second quality check
+                </label>
+                <span className="field-hint">Research reads current Canadian sources through your OpenAI connection, so even a one-line topic gets a good script (each web search costs about 1 cent). The second check re-reads the script against the BOSS quality rules (about double the writing cost). Research is background only: BOSS's own duration, fees, dates and placements must come from your facts, otherwise they appear as notes to confirm.</span>
               </div>
             </div>
 

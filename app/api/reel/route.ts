@@ -129,7 +129,10 @@ export async function POST(req: Request) {
   }
 
   const client = new OpenAI();
-  const model = process.env.OPENAI_TEXT_MODEL || "gpt-5.6";
+  // Cost control: the script writer and its research can use their own (cheaper) models.
+  // OPENAI_REEL_MODEL writes the scripts, OPENAI_RESEARCH_MODEL does the web research. Both fall back to OPENAI_TEXT_MODEL.
+  const model = process.env.OPENAI_REEL_MODEL || process.env.OPENAI_TEXT_MODEL || "gpt-5.6";
+  const researchModel = process.env.OPENAI_RESEARCH_MODEL || model;
   const system = `${BOSS_REEL_SKILL}\n\n${APP_RULES}`;
 
   async function json<T>(name: string, schema: Record<string, unknown>, user: string, extraSystem = ""): Promise<T> {
@@ -150,8 +153,10 @@ export async function POST(req: Request) {
   async function doResearch(): Promise<{ text: string; sources: { title: string; url: string }[] }> {
     const dept = DEPARTMENTS.find((d) => d.value === input.department)?.label || "";
     const r = await client.responses.create({
-      model,
-      tools: [{ type: "web_search" }],
+      model: researchModel,
+      // each web search is billed (about $0.01), so keep it to a few searches with a small context
+      tools: [{ type: "web_search", search_context_size: "low" }],
+      max_tool_calls: 2,
       input: `Research this topic for a short Instagram Reel by BOSS Consultancy Services, a Toronto-area company serving Tamil-speaking people in Canada (${dept} department).
 
 Topic: ${input.topic}
@@ -194,6 +199,7 @@ Do not invent anything. Keep it under 350 words.`,
       }
       const b = brief(input, found.text);
       const draft = clean(await json<ReelScript>("reel_script", SCRIPT_SCHEMA, `${b}\n\nWrite the script.`));
+      if (body.qualityPass === false) return NextResponse.json({ script: draft, research: found.text, sources: found.sources, note: researchNote });
       const final = clean(await json<ReelScript>("reel_script", SCRIPT_SCHEMA, `${b}\n\nDRAFT:\n${JSON.stringify(draft)}`, REVIEW));
       return NextResponse.json({ script: final.paragraphs.length ? final : draft, research: found.text, sources: found.sources, note: researchNote });
     }

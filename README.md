@@ -79,6 +79,7 @@ You need a free GitHub account and a free Vercel account.
    - Go to **Deployments**, click **⋯** on the newest one, then **Redeploy**. The top bar now shows "Team library".
 4. **Optional settings** (Vercel > Project > Settings > Environment Variables, then redeploy):
    - `OPENAI_TEXT_MODEL` (default `gpt-5.6`): the model that reads the course text.
+   - `OPENAI_REEL_MODEL` and `OPENAI_RESEARCH_MODEL` (optional): cheaper models for the Reel Script Writer's writing and its web research. Empty means they use `OPENAI_TEXT_MODEL`.
    - `OPENAI_IMAGE_MODEL` (default `gpt-image-2.5-sunburst`): the photo model.
    - `OPENAI_IMAGE_QUALITY` (default `high`; `medium` or `low` are cheaper).
    If OpenAI renames or retires a model, the app shows the error message. Change the variable to a current model name and redeploy.
