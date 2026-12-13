@@ -545,7 +545,7 @@ export default function ReelWriter() {
                 <div className="field"><span className="field-label">Department</span><Chips options={DEPARTMENTS} value={input.department} onChange={(v) => setInput("department", v)} /></div>
                 <div className="field">
                   <span className="field-label">Topic</span>
-                  <Field className="boxed" value={input.topic} placeholder={bam ? "Typed in Bamini" : "e.g. Early Childhood Educator Assistant course"} onChange={(v) => setInput("topic", v)} rows={2} />
+                  <textarea className="input" rows={2} value={input.topic} placeholder="Type in English, e.g. Early Childhood Educator Assistant course" onChange={(e) => setInput("topic", e.target.value)} />
                 </div>
                 <div className="field">
                   <span className="field-label">Use a flyer</span>
