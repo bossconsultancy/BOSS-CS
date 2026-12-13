@@ -2,27 +2,31 @@
 
 /**
  * BOSS company profile booklet: the 40 printed pages, editable in the browser.
- * Everything happens on this computer: no AI, no server, nothing to pay for.
- * Your changes are kept in this browser and can be exported as HTML, PDF or PNG.
+ * No AI except "Ask for a change". Edits save in this browser and, when the team library is set up,
+ * to the team's shared copy, so the latest booklet opens on every computer.
+ * Export as HTML, PDF or PNG.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { get, set, del } from "idb-keyval";
 import {
   AlignCenter, AlignLeft, AlignRight, Bold, Copy, FileDown, Image as ImageIcon, ImageDown,
-  Italic, Minus, Plus, Printer, Redo2, RefreshCw, RotateCcw, Save, Sparkles, Trash2, Type, Undo2, ZoomIn, ZoomOut,
+  ArrowLeft, Home, Italic, LayoutGrid, Minus, Pencil, Plus, Printer, Redo2, RefreshCw, RotateCcw, Save, Sparkles, Trash2, Type, Undo2, ZoomIn, ZoomOut, MessageSquarePlus, X,
 } from "lucide-react";
 import { elementToTyped, isBamini, typedToBookletHtml } from "@/lib/bamini";
 
-const KEY = "boss-booklet-v1";
-const SRC = "/booklet/pages.html";
+type Lang = "ta" | "en";
+const KEYS: Record<Lang, string> = { ta: "boss-booklet-v2", en: "boss-booklet-en-v1" }; // v2 = the November 2026 master (BOSS CS)
+const SRCS: Record<Lang, string> = { ta: "/booklet/pages.html", en: "/booklet/pages-en.html" };
+const NAMES: Record<Lang, string> = { ta: "Tamil", en: "English" };
 const CSS = "/booklet/booklet.css";
-const PAGE_W = 840;
-const PAGE_H = 1080;
-
 type Snap = { page: number; html: string };
 
-export default function Booklet() {
+/** Without `doc` this is the company profile booklet; with `doc` it edits one general flyer (one US Letter page). */
+export default function Booklet({ doc }: { doc?: { id: string; title: string } } = {}) {
+  const PAGE_W = doc ? 816 : 840;
+  const PAGE_H = doc ? 1056 : 1080;
+  const docName = doc ? doc.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "BOSS-flyer" : "";
   const stage = useRef<HTMLDivElement>(null);
   const past = useRef<Snap[]>([]);
   const future = useRef<Snap[]>([]);
@@ -38,23 +42,73 @@ export default function Booklet() {
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [busy, setBusy] = useState("");
   const [ask, setAsk] = useState("");
+  // notes pinned to a spot or a piece of the page; saved inside the page so the whole team sees them
+  const [noteMode, setNoteMode] = useState(false);
+  const [noteOpen, setNoteOpen] = useState<{ page: number; id: string | null; x: number; y: number; nid?: string } | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [noteBusy, setNoteBusy] = useState(false);
+  const [noteMsg, setNoteMsg] = useState("");
+  // right-click menu on a piece, or a small "Add note" button where you clicked an empty spot
+  const [menu, setMenu] = useState<{ x: number; y: number; page: number; px: number; py: number; item: HTMLElement | null } | null>(null);
   const [aiNote, setAiNote] = useState("");
   const [, force] = useState(0);
+  const cloud = useRef(false);
+  const etag = useRef<string | null>(null);
+  const [cloudNote, setCloudNote] = useState("");
+  const [lang, setLangState] = useState<Lang>("ta");
+  const [hover, setHover] = useState<HTMLElement | null>(null);
+  const [editing, setEditing] = useState<HTMLElement | null>(null);
+  const [, tick] = useState(0);
+  const dragRef = useRef<{ box: HTMLElement; x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
+  const KEY = doc ? `boss-general-${doc.id}` : KEYS[lang];
+  const SRC = doc ? "" : SRCS[lang];
+  const docUrl = doc ? `/api/general/${doc.id}` : `/api/booklet-doc?lang=${lang}`;
+  useEffect(() => {
+    try { const l = localStorage.getItem("boss-booklet-lang"); if (l === "en" || l === "ta") setLangState(l); } catch { /* private window */ }
+  }, []);
+  const setLang = (l: Lang) => {
+    if (l === lang) return;
+    try { localStorage.setItem("boss-booklet-lang", l); } catch { /* ignore */ }
+    setLangState(l);
+  };
 
   // ---------- load ----------
   useEffect(() => {
     let dead = false;
+    setReady(false);
+    clearSel();
+    past.current = [];
+    future.current = [];
+    etag.current = null;
+    setCloudNote("");
+    setSaveState("idle");
     (async () => {
-      const saved = (await get(KEY).catch(() => null)) as string | null;
-      const html: string = saved || (await fetch(SRC).then((r) => r.text() as Promise<string>));
+      // The team's shared copy comes first, then this browser's copy, then the original.
+      let saved: string | null = null;
+      try {
+        const st = await fetch("/api/status", { cache: "no-store" }).then((r) => r.json());
+        if (st?.cloud) {
+          cloud.current = true;
+          const doc = await fetch(docUrl, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null));
+          if (doc?.html) {
+            saved = doc.html as string;
+            etag.current = doc.etag || null;
+          }
+        }
+      } catch {
+        // offline: fall back to this browser
+      }
+      if (!saved) saved = (await get(KEY).catch(() => null)) as string | null;
+      const html: string = saved || (SRC ? await fetch(SRC).then((r) => r.text() as Promise<string>) : "");
       if (dead || !stage.current) return;
       stage.current.innerHTML = html;
+      giveTextRoom(stage.current);
       setCount(stage.current.querySelectorAll("section.sheet").length);
       setEdited(!!saved);
       setReady(true);
     })();
     return () => { dead = true; };
-  }, []);
+  }, [lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- saving ----------
   const save = useCallback(() => {
@@ -64,10 +118,23 @@ export default function Booklet() {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(async () => {
       await set(KEY, html).catch(() => null);
+      if (cloud.current) {
+        try {
+          const res = await fetch(docUrl, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ html, etag: etag.current, latest: true }) });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) setCloudNote(data.error || "Could not save to the team library. Your change is kept on this computer.");
+          else {
+            etag.current = data.etag || null;
+            setCloudNote("");
+          }
+        } catch {
+          setCloudNote("No connection. Your change is kept on this computer.");
+        }
+      }
       setSaveState("saved");
       setEdited(true);
-    }, 600);
-  }, []);
+    }, 900);
+  }, [KEY, docUrl]);
 
   // ---------- history ----------
   const pageOf = (el: HTMLElement) => {
@@ -103,6 +170,101 @@ export default function Booklet() {
     fn();
     commit();
   };
+  /* ---------- notes ---------- */
+  type Note = { id: string; x: number; y: number; nid?: string; text: string; by?: string; at: number };
+  const boardOf = (sheet: Element | undefined) => sheet?.firstElementChild as HTMLElement | null;
+  const notesOf = (sheet: Element | undefined): Note[] => {
+    const tag = boardOf(sheet)?.querySelector(":scope > script.bk-notes");
+    try { return tag ? (JSON.parse(tag.textContent || "[]") as Note[]) : []; } catch { return []; }
+  };
+  const writeNotes = (sheet: Element, list: Note[]) => {
+    const board = boardOf(sheet);
+    if (!board) return;
+    let tag = board.querySelector(":scope > script.bk-notes") as HTMLScriptElement | null;
+    if (!list.length) { tag?.remove(); return; }
+    if (!tag) {
+      tag = document.createElement("script");
+      tag.type = "application/json";
+      tag.className = "bk-notes";
+      board.appendChild(tag);
+    }
+    tag.textContent = JSON.stringify(list).replace(/</g, "\\u003c");
+  };
+  const noteTarget = (sheet: Element | undefined, n: { x: number; y: number; nid?: string }) => {
+    if (!sheet) return null;
+    if (n.nid) {
+      const el = sheet.querySelector(`[data-nid="${n.nid}"]`) as HTMLElement | null;
+      if (el) return el;
+    }
+    // a note on a spot: the piece of the page under it
+    const r = sheet.getBoundingClientRect();
+    const k = r.width / PAGE_W;
+    const hit = document.elementsFromPoint(r.left + n.x * k, r.top + n.y * k).find((e) => sheet.contains(e) && e !== sheet && e !== boardOf(sheet)) as HTMLElement | undefined;
+    return hit ? itemOf(hit) : null;
+  };
+  const userName = () => { try { return localStorage.getItem("boss-flyer-user") || ""; } catch { return ""; } };
+  const openNoteFor = (page: number, n: Note) => { setNoteOpen({ page, id: n.id, x: n.x, y: n.y, nid: n.nid }); setNoteDraft(n.text); setNoteMsg(""); };
+  const startNoteOn = (item: HTMLElement) => {
+    const sheet = item.closest("section.sheet");
+    if (!sheet) return;
+    const r = sheet.getBoundingClientRect();
+    const ir = item.getBoundingClientRect();
+    const k = r.width / PAGE_W;
+    setNoteOpen({ page: pageOf(item), id: null, x: Math.round((ir.right - r.left) / k), y: Math.round((ir.top - r.top) / k), nid: "pending" });
+    setNoteDraft("");
+    setNoteMsg("");
+    noteItem.current = item;
+  };
+  const noteItem = useRef<HTMLElement | null>(null);
+  /** Saves the open note (new or edited). Returns the saved note. */
+  const saveNote = (): Note | null => {
+    const o = noteOpen;
+    const sheet = o ? sheetAt(o.page) : undefined;
+    if (!o || !sheet || !noteDraft.trim()) return null;
+    const list = notesOf(sheet);
+    let note: Note;
+    act(() => {
+      if (o.id) {
+        note = { ...list.find((n) => n.id === o.id)!, text: noteDraft.trim() };
+        writeNotes(sheet, list.map((n) => (n.id === o.id ? note : n)));
+      } else {
+        const id = `n${Date.now().toString(36)}`;
+        let nid: string | undefined;
+        if (o.nid === "pending" && noteItem.current?.isConnected) {
+          nid = noteItem.current.dataset.nid || id;
+          noteItem.current.dataset.nid = nid;
+        }
+        note = { id, x: o.x, y: o.y, nid, text: noteDraft.trim(), by: userName(), at: Date.now() };
+        writeNotes(sheet, [...list, note]);
+      }
+    }, boardOf(sheet));
+    setNoteOpen((cur) => (cur ? { ...cur, id: note!.id } : cur));
+    return note!;
+  };
+  const deleteNote = (page: number, id: string) => {
+    const sheet = sheetAt(page);
+    if (!sheet) return;
+    act(() => writeNotes(sheet, notesOf(sheet).filter((n) => n.id !== id)), boardOf(sheet));
+    setNoteOpen(null);
+  };
+  const noteWithAi = async () => {
+    const saved = saveNote();
+    const o = noteOpen;
+    if (!saved || !o) return;
+    const sheet = sheetAt(o.page);
+    const item = noteTarget(sheet, saved);
+    const target = item ? textOf(item) || item : null;
+    if (!target) { setNoteMsg("Put the note on a piece of text or a box so AI knows what to change."); return; }
+    setNoteBusy(true);
+    setNoteMsg("");
+    const res = await runAi(target, saved.text);
+    setNoteBusy(false);
+    if (res.ok) {
+      deleteNote(o.page, saved.id);
+      setAiNote(res.note);
+    } else setNoteMsg(res.note);
+  };
+
   const step = (from: Snap[], to: Snap[]) => {
     const s = from.pop();
     if (!s) return;
@@ -115,115 +277,275 @@ export default function Booklet() {
     force((n) => n + 1);
   };
 
-  // ---------- selection ----------
-  const clearSel = () => {
-    stage.current?.querySelectorAll(".bk-sel").forEach((e) => e.classList.remove("bk-sel"));
+  // ---------- selection (works like Figma: hover shows a pencil, click selects, drag moves, double-click types) ----------
+  /** The layer you clicked: the item that sits directly on the page (text, photo, shape or a cropped frame). */
+  const itemOf = (t: HTMLElement | null): HTMLElement | null => {
+    const sheet = t?.closest?.("section.sheet");
+    const board = sheet?.firstElementChild;
+    if (!t || !sheet || !board) return null;
+    let n: HTMLElement | null = t;
+    while (n && n.parentElement && n.parentElement !== board) n = n.parentElement;
+    return n && n.parentElement === board ? n : null;
+  };
+  const textOf = (box: HTMLElement | null) =>
+    !box ? null : box.dataset.kind === "text" ? box : (box.querySelector('[data-kind="text"]') as HTMLElement | null);
+  const photoOf = (box: HTMLElement | null) =>
+    !box ? null : box.tagName === "IMG" ? (box as HTMLImageElement) : (box.querySelector("img") as HTMLImageElement | null);
+
+  const stopEditing = () => {
     stage.current?.querySelectorAll('[contenteditable="true"]').forEach((e) => {
       (e as HTMLElement).contentEditable = "false";
     });
+    setEditing(null);
+  };
+  const clearSel = () => {
+    stopEditing();
     setSel(null);
     setTyped("");
   };
   const pick = (el: HTMLElement) => {
-    stage.current?.querySelectorAll(".bk-sel").forEach((e) => e.classList.remove("bk-sel"));
-    el.classList.add("bk-sel");
     setSel(el);
-    setTyped(el.tagName === "IMG" ? "" : elementToTyped(el));
+    const t = textOf(el);
+    setTyped(t && !photoOf(el) ? elementToTyped(t) : "");
+  };
+  const startEditing = (box: HTMLElement, x?: number, y?: number) => {
+    const t = textOf(box);
+    if (!t) return;
+    pick(box);
+    begin(t);
+    t.contentEditable = "true";
+    setEditing(t);
+    t.focus();
+    // caret where you double-clicked, otherwise at the end
+    const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
+    const r = x != null && y != null && doc.caretRangeFromPoint ? doc.caretRangeFromPoint(x, y) : null;
+    const range = r && t.contains(r.startContainer) ? r : (() => { const k = document.createRange(); k.selectNodeContents(t); k.collapse(false); return k; })();
+    const s = window.getSelection();
+    s?.removeAllRanges();
+    s?.addRange(range);
   };
 
   useEffect(() => {
     const host = stage.current;
-    if (!host || !ready) return;
+    const wrap = host?.parentElement;
+    if (!host || !wrap || !ready) return;
 
-    const down = (e: MouseEvent) => {
-      const t = e.target as HTMLElement;
-      if (!t.closest || !t.closest("section.sheet")) return;
-      if (t.tagName === "IMG") {
-        e.preventDefault();
-        clearSel();
-        pick(t);
+    const move = (e: MouseEvent) => {
+      const drag = dragRef.current;
+      if (drag) {
+        const dx = (e.clientX - drag.x) / zoom;
+        const dy = (e.clientY - drag.y) / zoom;
+        if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+        if (!drag.moved) { begin(drag.box); drag.moved = true; }
+        drag.box.style.left = `${Math.round((drag.left + dx) * 2) / 2}px`;
+        drag.box.style.top = `${Math.round((drag.top + dy) * 2) / 2}px`;
+        tick((n) => n + 1);
         return;
       }
-      const el = t.closest("div,span,p,h1,h2,h3,li,td") as HTMLElement | null;
-      if (!el) return;
-      if (el !== sel) {
-        clearSel();
-        pick(el);
+      const it = itemOf(e.target as HTMLElement);
+      setHover((h) => (h === it ? h : it));
+    };
+    const spotOf = (e: MouseEvent, t: HTMLElement) => {
+      const sheet = t.closest?.("section.sheet");
+      if (!sheet) return null;
+      const r = sheet.getBoundingClientRect();
+      const k = r.width / PAGE_W;
+      return { page: pageOf(t), px: Math.round((e.clientX - r.left) / k), py: Math.round((e.clientY - r.top) / k) };
+    };
+    const isBackground = (el: HTMLElement | null) => !el || el.offsetWidth >= PAGE_W - 40;
+    const ctx = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest?.('[contenteditable="true"]')) return; // keep the normal menu while typing (spelling, paste)
+      const spot = spotOf(e, t);
+      if (!spot) return;
+      e.preventDefault();
+      const item = itemOf(t);
+      const piece = isBackground(item) ? null : item;
+      if (piece && piece !== sel) pick(piece);
+      setMenu({ x: e.clientX, y: e.clientY, ...spot, item: piece });
+    };
+    const down = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.button === 2) return;
+      setMenu(null);
+      if (noteMode) {
+        e.preventDefault();
+        setNoteMode(false);
+        const sheet = t.closest?.("section.sheet");
+        if (!sheet) return;
+        const item = itemOf(t);
+        if (item && item.offsetWidth < PAGE_W - 40) { startNoteOn(item); return; }
+        const r = sheet.getBoundingClientRect();
+        const k = r.width / PAGE_W;
+        setNoteOpen({ page: pageOf(t), id: null, x: Math.round((e.clientX - r.left) / k), y: Math.round((e.clientY - r.top) / k) });
+        setNoteDraft("");
+        setNoteMsg("");
+        return;
       }
-      if (el.textContent && el.textContent.trim()) {
-        begin(el);
-        el.contentEditable = "true";              // caret lands where you clicked
+      if (t.closest?.('[contenteditable="true"]')) return; // typing: let the caret move
+      const box = itemOf(t);
+      if (!box || (isBackground(box) && !t.closest?.("[data-kind='text']"))) {
+        if (!t.closest?.(".bk-handle")) {
+          clearSel();
+          const spot = spotOf(e, t);
+          if (spot) setMenu({ x: e.clientX, y: e.clientY, ...spot, item: null });
+        }
+        if (!box) return;
       }
+      e.preventDefault();
+      if (editing) editing.blur();
+      if (box !== sel) pick(box);
+      dragRef.current = { box, x: e.clientX, y: e.clientY, left: parseFloat(box.style.left || "0"), top: parseFloat(box.style.top || "0"), moved: false };
+    };
+    const up = () => {
+      if (dragRef.current?.moved) commit();
+      dragRef.current = null;
+    };
+    const dbl = (e: MouseEvent) => {
+      const box = itemOf(e.target as HTMLElement);
+      if (box && textOf(box)) startEditing(box, e.clientX, e.clientY);
+    };
+    const input = (e: Event) => {
+      const t = e.target as HTMLElement;
+      if (t.scrollHeight > t.clientHeight + 1) t.style.height = `${t.scrollHeight}px`; // grow instead of cutting text off
+      tick((n) => n + 1);
     };
     const out = (e: FocusEvent) => {
       const el = e.target as HTMLElement;
-      if (el && el.getAttribute && el.getAttribute("contenteditable") === "true") {
+      if (el?.getAttribute?.("contenteditable") === "true") {
         el.contentEditable = "false";
+        setEditing(null);
         commit();
+        const box = itemOf(el);
+        const t = textOf(box);
+        if (t) setTyped(elementToTyped(t));
       }
     };
     const keys = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       const typing = (e.target as HTMLElement)?.getAttribute?.("contenteditable") === "true"
         || tag === "INPUT" || tag === "TEXTAREA";
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !(typing && tag !== "DIV")) {
         e.preventDefault();
         (e.target as HTMLElement)?.blur?.();
         e.shiftKey ? step(future.current, past.current) : step(past.current, future.current);
         return;
       }
-      if (typing || !sel) return;
+      if (typing) {
+        if (e.key === "Escape") (e.target as HTMLElement).blur();
+        return;
+      }
+      if (!sel) return;
       if (e.key === "Escape") { clearSel(); return; }
+      if (e.key === "Enter" && textOf(sel)) { e.preventDefault(); startEditing(sel); return; }
+      if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); remove(); return; }
       if (e.key.startsWith("Arrow")) {
-        const box = positioned(sel);
-        if (!box) return;
         e.preventDefault();
         const d = e.shiftKey ? 10 : 1;
         act(() => {
-          const left = parseFloat(box.style.left || "0");
-          const top = parseFloat(box.style.top || "0");
-          if (e.key === "ArrowLeft") box.style.left = `${left - d}px`;
-          if (e.key === "ArrowRight") box.style.left = `${left + d}px`;
-          if (e.key === "ArrowUp") box.style.top = `${top - d}px`;
-          if (e.key === "ArrowDown") box.style.top = `${top + d}px`;
-        }, box);
+          const left = parseFloat(sel.style.left || "0");
+          const top = parseFloat(sel.style.top || "0");
+          if (e.key === "ArrowLeft") sel.style.left = `${left - d}px`;
+          if (e.key === "ArrowRight") sel.style.left = `${left + d}px`;
+          if (e.key === "ArrowUp") sel.style.top = `${top - d}px`;
+          if (e.key === "ArrowDown") sel.style.top = `${top + d}px`;
+        }, sel);
       }
     };
+    const redraw = () => tick((n) => n + 1);
+    const leave = () => setHover(null);
 
+    host.addEventListener("mousemove", move);
+    host.addEventListener("mouseleave", leave);
     host.addEventListener("mousedown", down);
+    host.addEventListener("contextmenu", ctx);
+    host.addEventListener("dblclick", dbl);
+    host.addEventListener("input", input);
     host.addEventListener("focusout", out, true);
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
     window.addEventListener("keydown", keys);
+    wrap.addEventListener("scroll", redraw);
+    window.addEventListener("resize", redraw);
     return () => {
+      host.removeEventListener("mousemove", move);
+      host.removeEventListener("mouseleave", leave);
       host.removeEventListener("mousedown", down);
+      host.removeEventListener("contextmenu", ctx);
+      host.removeEventListener("dblclick", dbl);
+      host.removeEventListener("input", input);
       host.removeEventListener("focusout", out, true);
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
       window.removeEventListener("keydown", keys);
+      wrap.removeEventListener("scroll", redraw);
+      window.removeEventListener("resize", redraw);
     };
-  }, [ready, sel]);           // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, sel, editing, zoom, noteMode]);           // eslint-disable-line react-hooks/exhaustive-deps
 
-  const positioned = (el: HTMLElement | null): HTMLElement | null => {
-    let n: HTMLElement | null = el;
-    while (n && !n.classList.contains("sheet")) {
-      if (getComputedStyle(n).position === "absolute") return n;
-      n = n.parentElement;
-    }
-    return null;
+  /** Resize from a corner or side handle. */
+  const startResize = (e: React.MouseEvent, dir: string) => {
+    if (!sel) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const box = sel;
+    const x0 = e.clientX, y0 = e.clientY;
+    const l0 = parseFloat(box.style.left || "0"), t0 = parseFloat(box.style.top || "0");
+    const w0 = box.offsetWidth, h0 = box.offsetHeight;
+    const ratio = w0 / Math.max(1, h0);
+    const isPhoto = !!photoOf(box) && !textOf(box);
+    begin(box);
+    const mv = (ev: MouseEvent) => {
+      const dx = (ev.clientX - x0) / zoom, dy = (ev.clientY - y0) / zoom;
+      let l = l0, t = t0, w = w0, h = h0;
+      if (dir.includes("e")) w = w0 + dx;
+      if (dir.includes("w")) { w = w0 - dx; l = l0 + dx; }
+      if (dir.includes("s")) h = h0 + dy;
+      if (dir.includes("n")) { h = h0 - dy; t = t0 + dy; }
+      if (isPhoto && ev.shiftKey && dir.length === 2) { h = w / ratio; if (dir.includes("n")) t = t0 + (h0 - h); }
+      w = Math.max(8, w); h = Math.max(4, h);
+      box.style.left = `${Math.round(l)}px`; box.style.top = `${Math.round(t)}px`;
+      box.style.width = `${Math.round(w)}px`; box.style.height = `${Math.round(h)}px`;
+      // keep a cropped photo filling its frame
+      if (box.dataset.kind === "frame") {
+        const inner = box.firstElementChild as HTMLElement | null;
+        if (inner && photoOf(box) && inner.offsetWidth >= w0 - 2 && inner.offsetHeight >= h0 - 2) { inner.style.width = `${Math.round(w)}px`; inner.style.height = `${Math.round(h)}px`; inner.style.left = "0px"; inner.style.top = "0px"; }
+      }
+      tick((n) => n + 1);
+    };
+    const upR = () => {
+      window.removeEventListener("mousemove", mv);
+      window.removeEventListener("mouseup", upR);
+      commit();
+    };
+    window.addEventListener("mousemove", mv);
+    window.addEventListener("mouseup", upR);
   };
 
+  const rectOf = (el: HTMLElement | null) => {
+    if (!el || !el.isConnected) return null;
+    const r = el.getBoundingClientRect();
+    return r.width || r.height ? r : null;
+  };
+
+  const positioned = (el: HTMLElement | null): HTMLElement | null => el;
+
   // ---------- text and block tools ----------
-  const styleIt = (fn: (s: CSSStyleDeclaration) => void, target: HTMLElement | null = sel) => {
+  const styleIt = (fn: (s: CSSStyleDeclaration) => void, target: HTMLElement | null = textOf(sel) || sel) => {
     if (!target) return;
     act(() => fn(target.style), target);
   };
   const fontStep = (d: number) => {
     if (!sel) return;
-    const now = parseFloat(getComputedStyle(sel).fontSize) || 14;
+    const now = parseFloat(getComputedStyle(textOf(sel) || sel).fontSize) || 14;
     styleIt((s) => { s.fontSize = `${Math.max(6, now + d)}px`; });
   };
   const applyTyped = () => {
-    if (!sel) return;
+    const t = textOf(sel);
+    if (!t) return;
     act(() => {
-      sel.innerHTML = isBamini(sel) ? typedToBookletHtml(typed) : typed.replace(/\n/g, "<br>");
-    });
+      t.innerHTML = isBamini(t) ? typedToBookletHtml(typed) : esc(typed).replace(/\n/g, "<br>");
+    }, t);
   };
   const duplicate = () => {
     const box = positioned(sel) || sel;
@@ -263,6 +585,7 @@ export default function Booklet() {
       "style",
       "position: absolute; left: 72px; top: 480px; width: 400px; font-family: 'Poppins', sans-serif; font-size: 16px; font-weight: 600; color: #22343F",
     );
+    d.dataset.kind = "text";
     d.textContent = "New text";
     board.appendChild(d);
     commit();
@@ -270,59 +593,80 @@ export default function Booklet() {
   };
 
   // ---------- ask for a change in words (uses the OpenAI key on this site) ----------
-  const askAi = async () => {
-    if (!sel || !ask.trim()) return;
-    const target = sel;
-    setBusy("ai");
-    setAiNote("");
+  /** Asks AI to change one element as described; applies the answer (undo works). */
+  const runAi = async (target: HTMLElement, instruction: string): Promise<{ ok: boolean; note: string; text?: string }> => {
     try {
       const r = await fetch("/api/booklet", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          instruction: ask,
-          text: typed,
+          instruction,
+          text: isBamini(target) ? elementToTyped(target) : target.innerText,
           style: target.getAttribute("style") || "",
           tag: target.tagName.toLowerCase(),
+          context: doc ? "flyer" : "booklet",
         }),
       });
       const d = await r.json();
-      if (!r.ok || d.error) { setAiNote(d.error || "Something went wrong."); return; }
+      if (!r.ok || d.error) return { ok: false, note: d.error || "Something went wrong." };
       const fresh = typeof d.text === "string" && d.text.trim() ? (d.text as string) : "";
       act(() => {
-        if (fresh) target.innerHTML = isBamini(target) ? typedToBookletHtml(fresh) : fresh.replace(/\n/g, "<br>");
+        if (fresh) target.innerHTML = isBamini(target) ? typedToBookletHtml(fresh) : esc(fresh).replace(/\n/g, "<br>");
         (d.style || []).forEach((x: { property: string; value: string }) => {
           try { target.style.setProperty(x.property, x.value); } catch { /* ignore a property the browser does not know */ }
         });
       }, target);
-      if (fresh) setTyped(fresh);
-      setAiNote(d.note || "Done.");
-      setAsk("");
+      return { ok: true, note: d.note || "Done.", text: fresh };
     } catch {
-      setAiNote("Could not reach the server.");
-    } finally {
-      setBusy("");
+      return { ok: false, note: "Could not reach the server." };
+    }
+  };
+  const askAi = async () => {
+    const target = textOf(sel) || sel;
+    if (!target || !ask.trim()) return;
+    setBusy("ai");
+    setAiNote("");
+    const res = await runAi(target, ask);
+    setBusy("");
+    setAiNote(res.note);
+    if (res.ok) {
+      if (res.text) setTyped(res.text);
+      setAsk("");
     }
   };
 
   // ---------- pictures ----------
   const fileRef = useRef<HTMLInputElement>(null);
-  const replacePhoto = (file: File) => {
-    if (!sel || sel.tagName !== "IMG") return;
-    const r = new FileReader();
-    r.onload = () => act(() => { (sel as HTMLImageElement).src = String(r.result); });
-    r.readAsDataURL(file);
+  const replacePhoto = async (file: File) => {
+    const img = photoOf(sel);
+    if (!img) return;
+    setBusy("Adding photo");
+    try {
+      // Print-quality size (pages print at up to ~2,600 px wide), then store it in the team library.
+      const src = await shrinkPhoto(file, 2400);
+      let url = src;
+      if (cloud.current) {
+        const res = await fetch(docUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photo: src }) });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.url) url = data.url;
+      }
+      act(() => { img.src = url; }, img);
+    } finally {
+      setBusy("");
+    }
   };
   const photoPos = (axis: "x" | "y", v: number) => {
-    if (!sel) return;
-    const cur = (getComputedStyle(sel).objectPosition || "50% 50%").split(" ");
+    const img = photoOf(sel);
+    if (!img) return;
+    const cur = (getComputedStyle(img).objectPosition || "50% 50%").split(" ");
     const x = axis === "x" ? `${v}%` : cur[0] || "50%";
     const y = axis === "y" ? `${v}%` : cur[1] || "50%";
-    styleIt((s) => { s.objectPosition = `${x} ${y}`; });
+    styleIt((s) => { s.objectPosition = `${x} ${y}`; }, img);
   };
   const posValue = (axis: "x" | "y") => {
-    if (!sel) return 50;
-    const cur = (getComputedStyle(sel).objectPosition || "50% 50%").split(" ");
+    const img = photoOf(sel);
+    if (!img) return 50;
+    const cur = (getComputedStyle(img).objectPosition || "50% 50%").split(" ");
     return parseFloat(axis === "x" ? cur[0] : cur[1]) || 50;
   };
 
@@ -363,12 +707,12 @@ export default function Booklet() {
       const css = await fetch(CSS).then((r) => r.text());
       const body = await assetsToData(stage.current.innerHTML);
       const style = await assetsToData(css);
-      const doc = `<!doctype html><html lang="ta"><head><meta charset="utf-8">`
-        + `<title>BOSS CS Company Profile (Tamil)</title><style>${style}`
-        + `@page{size:840px 1080px;margin:0}html,body{margin:0}`
-        + `.sheet{width:840px;height:1080px;overflow:hidden;break-after:page}`
+      const html = `<!doctype html><html lang="${doc ? "en" : lang}"><head><meta charset="utf-8">`
+        + `<title>${doc ? doc.title : `BOSS CS Company Profile (${NAMES[lang]})`}</title><style>${style}`
+        + `@page{size:${PAGE_W}px ${PAGE_H}px;margin:0}html,body{margin:0}`
+        + `.sheet{width:${PAGE_W}px;height:${PAGE_H}px;overflow:hidden;break-after:page}`
         + `.sheet:last-child{break-after:auto}</style></head><body>${body}</body></html>`;
-      saveBlob(new Blob([doc], { type: "text/html" }), "BOSS-CS-Company-Profile-Tamil.html");
+      saveBlob(new Blob([html], { type: "text/html" }), doc ? `${docName}.html` : `BOSS-CS-Company-Profile-${NAMES[lang]}.html`);
     } finally {
       setBusy("");
     }
@@ -382,7 +726,7 @@ export default function Booklet() {
       const url = await toPng(sheet, { width: PAGE_W, height: PAGE_H, pixelRatio: 3.125, cacheBust: true });
       const a = document.createElement("a");
       a.href = url;
-      a.download = `BOSS-booklet-page-${String(currentPage()).padStart(2, "0")}.png`;
+      a.download = doc ? `${docName}.png` : `BOSS-booklet-${lang}-page-${String(currentPage()).padStart(2, "0")}.png`;
       a.click();
     } finally {
       setBusy("");
@@ -400,7 +744,7 @@ export default function Booklet() {
         if (i) pdf.addPage([PAGE_W, PAGE_H], "portrait");
         pdf.addImage(url, "JPEG", 0, 0, PAGE_W, PAGE_H);
       }
-      pdf.save("BOSS-CS-Company-Profile-Tamil.pdf");
+      pdf.save(doc ? `${docName}.pdf` : `BOSS-CS-Company-Profile-${NAMES[lang]}.pdf`);
     } finally {
       setBusy("");
     }
@@ -414,35 +758,66 @@ export default function Booklet() {
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   };
   const reset = async () => {
-    if (!confirm("Put every page back to the original booklet? Your changes in this browser are lost.")) return;
+    if (!confirm(cloud.current ? `Put every page of the ${NAMES[lang]} booklet back to the original for the whole team? The edited copy is moved to the trash folder in storage.` : `Put every page of the ${NAMES[lang]} booklet back to the original? Your changes in this browser are lost.`)) return;
     await del(KEY).catch(() => null);
+    if (cloud.current) {
+      await fetch(docUrl, { method: "DELETE" }).catch(() => null);
+      etag.current = null;
+    }
     const html = await fetch(SRC, { cache: "reload" }).then((r) => r.text());
     if (!stage.current) return;
     clearSel();
     past.current = [];
     future.current = [];
     stage.current.innerHTML = html;
+    giveTextRoom(stage.current);
     setEdited(false);
     setSaveState("idle");
   };
 
-  const isImg = sel?.tagName === "IMG";
+  const isImg = !!photoOf(sel) && !textOf(sel);
+  const allNotes: { page: number; n: Note; num: number }[] = [];
+  if (ready && stage.current) {
+    let num = 0;
+    stage.current.querySelectorAll("section.sheet").forEach((sh, page) => notesOf(sh).forEach((n) => allNotes.push({ page, n, num: ++num })));
+  }
+  const pinAt = (page: number, n: { x: number; y: number; nid?: string }) => {
+    const sheet = sheetAt(page);
+    if (!sheet) return null;
+    if (n.nid && n.nid !== "pending") {
+      const el = sheet.querySelector(`[data-nid="${n.nid}"]`) as HTMLElement | null;
+      if (el) { const r = el.getBoundingClientRect(); return { x: r.right - 4, y: r.top - 10 }; }
+    }
+    const r = sheet.getBoundingClientRect();
+    const k = r.width / PAGE_W;
+    return { x: r.left + n.x * k, y: r.top + n.y * k };
+  };
+  const selRect = rectOf(sel);
+  const hoverRect = hover && hover !== sel ? rectOf(hover) : null;
 
   return (
     <div className="app bk-app">
       <link rel="stylesheet" href={CSS} />
       <header className="topbar">
-        <div className="brand-mark">
+        <a className="back-link" href={doc ? "/flyers/general" : "/"} title="Back"><ArrowLeft size={18} /></a>
+        <a className="brand-mark" href={doc ? "/flyers/general" : "/"}>
           <img src="/logo-navy.svg" alt="" />
-          <span>Company profile booklet</span>
-        </div>
-        <span className="save-state local">
-          {saveState === "saving" ? "Saving…" : edited ? "Saved in this browser" : "Original booklet"}
+          <span>{doc ? doc.title : "Company profile booklet"}</span>
+        </a>
+        <span className={`save-state ${cloud.current ? "cloud" : "local"}`} title={cloudNote || undefined}>
+          {cloudNote ? "Not saved to team library" : saveState === "saving" ? "Saving…" : edited ? (cloud.current ? "Saved to team library" : "Saved in this browser") : doc ? "" : "Original booklet"}
         </span>
+        {cloudNote ? <span className="save-state local" style={{ maxWidth: 360, whiteSpace: "normal" }}>{cloudNote}</span> : null}
         <div className="top-actions">
-          <a className="btn" href="/" title="Program flyers">Flyers</a>
-          <a className="btn" href="/reels" title="Tamil scripts for Reels, Shorts and YouTube">Reel scripts</a>
-          <span className="sep" />
+          <a className="btn" href="/" title="All BOSS tools"><Home size={15} /> Home</a>
+          {doc ? (
+            <a className="btn" href="/flyers/general"><LayoutGrid size={15} /> All general flyers</a>
+          ) : (
+            <div className="bk-lang" role="group" aria-label="Booklet language">
+              <button type="button" className={lang === "ta" ? "on" : ""} onClick={() => setLang("ta")}>தமிழ்</button>
+              <button type="button" className={lang === "en" ? "on" : ""} onClick={() => setLang("en")}>English</button>
+            </div>
+          )}
           <div className="undo-group">
             <button type="button" className="btn icon-only" title="Undo (Cmd/Ctrl + Z)"
               disabled={!past.current.length} onClick={() => step(past.current, future.current)}>
@@ -482,23 +857,39 @@ export default function Booklet() {
           <div className="panel-scroll">
             <div className="card open">
               <div className="card-body">
-                <p className="bk-hint">
-                  Click any line to type in it. Click a photo to change it. Nothing here uses AI, so editing is free.
-                </p>
                 <div className="bk-row">
                   <button type="button" className="btn" onClick={addText}><Type size={14} /> Add text</button>
                   <button type="button" className="btn" onClick={duplicate} disabled={!sel}><Copy size={14} /> Copy</button>
                   <button type="button" className="btn" onClick={remove} disabled={!sel}><Trash2 size={14} /> Delete</button>
+                  <button type="button" className={`btn ${noteMode ? "on" : ""}`} title="Add a note"
+                    onClick={() => { if (sel) startNoteOn(sel); else setNoteMode((m) => !m); }}>
+                    <MessageSquarePlus size={14} /> Note
+                  </button>
                 </div>
+                {noteMode && <p className="bk-hint">Click the spot or the piece the note is about.</p>}
               </div>
             </div>
+
+            {allNotes.length > 0 && (
+              <div className="card open">
+                <div className="card-head"><div className="card-toggle">Notes · {allNotes.length}</div></div>
+                <div className="card-body bk-notes-list">
+                  {allNotes.map(({ page, n, num }) => (
+                    <button key={n.id} type="button" className="bk-note-row" onClick={() => { sheetAt(page)?.scrollIntoView({ behavior: "smooth", block: "center" }); openNoteFor(page, n); }}>
+                      <span className="bk-note-num">{num}</span>
+                      <span className="bk-note-text">{n.text}</span>
+                      {!doc && <span className="bk-note-page">p. {page + 1}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {sel && (
               <div className="card open">
                 <div className="card-head"><div className="card-toggle">Ask for a change</div></div>
                 <div className="card-body">
-                  <p className="bk-hint">Say what you want in your own words: &quot;make this heading shorter&quot;, &quot;say it in simpler Tamil&quot;, &quot;make the text navy and a bit bigger&quot;. This one uses the site&apos;s OpenAI credit.</p>
-                  <textarea className="input" rows={3} value={ask} placeholder="What should change here?"
+                  <textarea className="input" rows={3} value={ask} placeholder="e.g. make this shorter"
                     onChange={(e) => setAsk(e.target.value)} />
                   <button type="button" className="btn primary" disabled={busy === "ai" || !ask.trim()} onClick={askAi}>
                     {busy === "ai" ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />} Make the change
@@ -525,16 +916,16 @@ export default function Booklet() {
                   </div>
                   <div className="bk-row">
                     <label className="bk-color">Text
-                      <input type="color" value={rgbToHex(sel ? getComputedStyle(sel).color : "#000")}
+                      <input type="color" value={rgbToHex(sel ? getComputedStyle(textOf(sel) || sel).color : "#000")}
                         onChange={(e) => styleIt((s) => { s.color = e.target.value; })} />
                     </label>
                     <label className="bk-color">Background
-                      <input type="color" value={rgbToHex(sel ? getComputedStyle(sel).backgroundColor : "#fff")}
+                      <input type="color" value={rgbToHex(sel ? getComputedStyle(textOf(sel) || sel).backgroundColor : "#fff")}
                         onChange={(e) => styleIt((s) => { s.background = e.target.value; })} />
                     </label>
                   </div>
                   <label className="bk-label">
-                    {isBamini(sel) ? "Tamil text (type normally, it is converted to the booklet font)" : "Text"}
+                    {isBamini(textOf(sel) || sel) ? "Tamil text (type normally, it is converted to the booklet font)" : "Text"}
                   </label>
                   <textarea className="input" rows={4} value={typed} onChange={(e) => setTyped(e.target.value)} />
                   <button type="button" className="btn primary" onClick={applyTyped}>Replace this text</button>
@@ -567,7 +958,7 @@ export default function Booklet() {
                     <button key={i} type="button" className="btn bk-page-btn" onClick={() => goto(i + 1)}>{i + 1}</button>
                   ))}
                 </div>
-                <button type="button" className="btn" onClick={reset}><RotateCcw size={14} /> Back to the original</button>
+                {!doc && <button type="button" className="btn" onClick={reset}><RotateCcw size={14} /> Back to the original</button>}
               </div>
             </div>
           </div>
@@ -575,15 +966,138 @@ export default function Booklet() {
 
         <div className="stage bk-stage-wrap">
           {!ready && <p className="stage-foot">Opening the booklet…</p>}
-          <div ref={stage} className="bk-stage" style={{ zoom }} />
+          {/* scaled with a transform, not CSS zoom: text keeps its exact full-size layout in every browser (Firefox re-wraps zoomed text) */}
+          <div className="bk-sizer" style={{ width: PAGE_W * zoom, height: Math.max(1, count * PAGE_H + Math.max(0, count - 1) * 24) * zoom }}>
+            <div ref={stage} className="bk-stage" style={{ width: PAGE_W, transform: `scale(${zoom})`, transformOrigin: "0 0" }} />
+          </div>
+          {menu && (
+            <div className={`bk-menu${menu.item ? "" : " spot"}`} style={{ left: Math.min(menu.x + 6, window.innerWidth - 200), top: Math.min(menu.y + 6, window.innerHeight - 160) }} onMouseDown={(e) => e.stopPropagation()}>
+              <button type="button" onClick={() => {
+                const m = menu;
+                setMenu(null);
+                if (m.item && m.item.isConnected) startNoteOn(m.item);
+                else { setNoteOpen({ page: m.page, id: null, x: m.px, y: m.py }); setNoteDraft(""); setNoteMsg(""); }
+              }}><MessageSquarePlus size={14} /> Add note</button>
+              {menu.item && (
+                <>
+                  <button type="button" onClick={() => { setMenu(null); duplicate(); }}><Copy size={14} /> Copy</button>
+                  <button type="button" onClick={() => { setMenu(null); remove(); }}><Trash2 size={14} /> Delete</button>
+                </>
+              )}
+            </div>
+          )}
+          {allNotes.map(({ page, n, num }) => {
+            const p = pinAt(page, n);
+            return p ? (
+              <button key={n.id} type="button" className={`bk-pin${noteOpen?.id === n.id ? " on" : ""}`} style={{ left: p.x, top: p.y }} title={n.text}
+                onMouseDown={(e) => e.stopPropagation()} onClick={() => openNoteFor(page, n)}>{num}</button>
+            ) : null;
+          })}
+          {noteOpen && (() => {
+            const p = pinAt(noteOpen.page, noteOpen);
+            if (!p) return null;
+            const existing = noteOpen.id ? notesOf(sheetAt(noteOpen.page)).find((n) => n.id === noteOpen.id) : null;
+            return (
+              <>
+                {!noteOpen.id && <span className="bk-pin on" style={{ left: p.x, top: p.y }}>+</span>}
+                <div className="bk-note-pop" style={{ left: Math.min(p.x + 20, window.innerWidth - 340), top: Math.min(p.y - 8, window.innerHeight - 260) }} onMouseDown={(e) => e.stopPropagation()}>
+                  <div className="bk-note-head">
+                    <span>{existing ? `${existing.by ? existing.by + " · " : ""}${new Date(existing.at).toLocaleString("en-CA", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "New note"}</span>
+                    <button type="button" className="icon-btn" onClick={() => setNoteOpen(null)} aria-label="Close"><X size={14} /></button>
+                  </div>
+                  <textarea className="input" rows={3} autoFocus value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} placeholder="e.g. make this heading bigger and red" />
+                  {noteMsg && <p className="bk-note-msg">{noteMsg}</p>}
+                  <div className="bk-note-actions">
+                    <button type="button" className="btn" disabled={!noteDraft.trim() || noteBusy} onClick={() => { if (saveNote()) setNoteOpen(null); }}>Save note</button>
+                    <button type="button" className="btn primary" disabled={!noteDraft.trim() || noteBusy} onClick={noteWithAi}>
+                      <Sparkles size={14} /> {noteBusy ? "Changing…" : "Make the change with AI"}
+                    </button>
+                    {existing && <button type="button" className="btn icon-only" title="Delete note" onClick={() => deleteNote(noteOpen.page, existing.id)}><Trash2 size={14} /></button>}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+          {hoverRect && !editing && (
+            <div className="bk-hover" style={{ left: hoverRect.left, top: hoverRect.top, width: hoverRect.width, height: hoverRect.height }}>
+              <button type="button" className="bk-pencil" title={hover && textOf(hover) ? "Edit this text" : "Select"}
+                onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); if (!hover) return; if (textOf(hover)) startEditing(hover); else pick(hover); }}>
+                <Pencil size={12} />
+              </button>
+            </div>
+          )}
+          {selRect && (
+            <div className={`bk-selbox${editing ? " typing" : ""}`} style={{ left: selRect.left, top: selRect.top, width: selRect.width, height: selRect.height }}>
+              {!editing && ["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((d) => (
+                <span key={d} className={`bk-handle h-${d}`} onMouseDown={(e) => startResize(e, d)} />
+              ))}
+              {!editing && textOf(sel) && (
+                <button type="button" className="bk-pencil sel" title="Edit text (double-click or Enter)"
+                  onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); if (sel) startEditing(sel); }}>
+                  <Pencil size={12} />
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>
   );
 }
 
+/**
+ * Text boxes were measured to fit their words exactly in Chrome; other browsers (Firefox, Safari) draw
+ * text a hair wider and then push the last word onto a new line, so text runs into what is below.
+ * Give every text box a little room once (kept left, centre or right where it was).
+ */
+function giveTextRoom(root: HTMLElement) {
+  root.querySelectorAll("section.sheet").forEach((sheet) => {
+    const s = sheet as HTMLElement;
+    if (s.dataset.room === "1") return;
+    s.querySelectorAll('[data-kind="text"]').forEach((el) => {
+      const t = el as HTMLElement;
+      const w = parseFloat(t.style.width);
+      if (!w) return;
+      const extra = Math.max(4, Math.round(w * 0.04));
+      const al = t.style.textAlign;
+      t.style.width = `${(w + extra).toFixed(2)}px`;
+      const left = parseFloat(t.style.left);
+      if (!isNaN(left) && (al === "center" || al === "right" || al === "end")) t.style.left = `${(left - (al === "center" ? extra / 2 : extra)).toFixed(2)}px`;
+    });
+    s.dataset.room = "1";
+  });
+}
+
+function esc(s: string) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 function rgbToHex(c: string) {
+  if (/rgba\([^)]*,\s*0\)/.test(c) || c === "transparent") return "#ffffff";
   const m = c.match(/(\d+),\s*(\d+),\s*(\d+)/);
   if (!m) return c.startsWith("#") ? c : "#000000";
   return "#" + [m[1], m[2], m[3]].map((n) => (+n).toString(16).padStart(2, "0")).join("");
+}
+
+/** Reads a photo, scales it down to `max` px on the long side and returns a JPEG data URL. */
+function shrinkPhoto(file: File, max: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onerror = () => reject(new Error("Could not read the photo"));
+    r.onload = () => {
+      const img = new Image();
+      img.onerror = () => resolve(String(r.result));
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+        if (k === 1 && file.size < 1_500_000) return resolve(String(r.result));
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.naturalWidth * k);
+        c.height = Math.round(img.naturalHeight * k);
+        c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL("image/jpeg", 0.9));
+      };
+      img.src = String(r.result);
+    };
+    r.readAsDataURL(file);
+  });
 }

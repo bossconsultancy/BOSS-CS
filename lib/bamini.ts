@@ -141,7 +141,8 @@ export function elementToTyped(el: HTMLElement): string {
   const walk = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
       const parent = node.parentElement;
-      const latin = !!parent && (parent.getAttribute("style") || "").includes("var(--lat)");
+      // Only text actually shown in a Bamini font is converted; English text is kept as it is.
+      const latin = !parent || (parent.getAttribute("style") || "").includes("var(--lat)") || !/Bamini/i.test(getComputedStyle(parent).fontFamily || "");
       out += latin ? node.nodeValue || "" : baminiToTamil(node.nodeValue || "");
       return;
     }
