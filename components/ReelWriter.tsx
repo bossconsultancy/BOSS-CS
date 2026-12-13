@@ -104,7 +104,7 @@ function setCaret(el: HTMLElement, offset: number) {
  * Bamini editor: shows the Tamil in the Bamini font and takes Bamini keyboard typing (not phonetic).
  * Anything inside ( ) is English and stays in the normal font. The value stays Unicode Tamil.
  */
-function BaminiField({ value, onChange, placeholder, className = "", big = false }: { value: string; onChange: (v: string) => void; placeholder?: string; className?: string; big?: boolean }) {
+function BaminiField({ value, onChange, placeholder, className = "", big = false, onEnter, id }: { value: string; onChange: (v: string) => void; placeholder?: string; className?: string; big?: boolean; onEnter?: () => void; id?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const own = useRef<string | null>(null);
 
@@ -132,6 +132,7 @@ function BaminiField({ value, onChange, placeholder, className = "", big = false
   return (
     <div
       ref={ref}
+      id={id}
       className={`input rs-grow rs-bam ${big ? "big" : ""} ${className}`}
       contentEditable="plaintext-only"
       suppressContentEditableWarning
@@ -141,6 +142,7 @@ function BaminiField({ value, onChange, placeholder, className = "", big = false
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();
+          if (onEnter) return onEnter();
           document.execCommand("insertText", false, "\n");
         }
       }}
@@ -499,6 +501,7 @@ export default function ReelWriter() {
   const loose = sc && ta ? Array.from(new Set(scriptStrings(sc).flatMap(unbracketed))) : [];
   const text = sc ? scriptToText(doc) : "";
   const Field = ta && bamini ? BaminiField : Grow;
+  const bam = ta && bamini;
 
   const copy = async (t: string, msg = "Copied") => {
     try {
@@ -578,7 +581,11 @@ export default function ReelWriter() {
               <div className="card-body">
                 <label className="field">
                   <span className="field-label">Topic / idea <span>{ta ? <span className="tamil">தலைப்பு</span> : null}</span></span>
-                  <textarea id="rs-topic" className="input tamil" rows={2} value={input.topic} placeholder={ta ? "எ.கா. தனிப்பட்ட ஆதரவுப் பணியாளர் (PSW) படிப்பு ஏன் நல்ல தேர்வு" : "e.g. Why the PSW course is a smart career move"} onChange={(e) => setInput("topic", e.target.value)} />
+                  {bam ? (
+                    <BaminiField id="rs-topic" className="boxed" value={input.topic} placeholder="Topic, typed in Bamini" onChange={(v) => setInput("topic", v)} />
+                  ) : (
+                    <textarea id="rs-topic" className="input tamil" rows={2} value={input.topic} placeholder={ta ? "எ.கா. தனிப்பட்ட ஆதரவுப் பணியாளர் (PSW) படிப்பு ஏன் நல்ல தேர்வு" : "e.g. Why the PSW course is a smart career move"} onChange={(e) => setInput("topic", e.target.value)} />
+                  )}
                 </label>
 
                 <div className="field">
@@ -593,6 +600,11 @@ export default function ReelWriter() {
                         <button type="button" className={`rs-chip ${input.tamilStyle === "formal" ? "on" : ""}`} onClick={() => setInput("tamilStyle", "formal")}>Proper written Tamil</button>
                         <button type="button" className={`rs-chip ${input.tamilStyle === "spoken" ? "on" : ""}`} onClick={() => setInput("tamilStyle", "spoken")}>Natural spoken Tamil</button>
                       </div>
+                      <div className="rs-chips">
+                        <span className="field-label" style={{ alignSelf: "center" }}>Typing</span>
+                        <button type="button" className={`rs-chip ${bamini ? "on" : ""}`} onClick={() => setTyping(true)}>Bamini</button>
+                        <button type="button" className={`rs-chip ${!bamini ? "on" : ""}`} onClick={() => setTyping(false)}>Unicode</button>
+                      </div>
                       <span className="field-hint">Proper Tamil, no Tanglish. Every English word is put in brackets, for example <span className="tamil">கணினி (Computer)</span>.</span>
                     </>
                   ) : null}
@@ -606,16 +618,16 @@ export default function ReelWriter() {
 
                 <label className="field">
                   <span className="field-label">Scenes you want (optional)</span>
-                  <textarea className="input tamil" rows={4} value={input.scenePlan || ""} placeholder={ta ? "ஒரு வரிக்கு ஒரு காட்சி, எ.கா.\nமாவு பிசைதல்\nமேல் பொருட்கள் சேர்த்தல்\nஅடுப்பில் சுடுதல்\nஇறுதிக் காட்சி" : "One scene per line, e.g.\nMaking the dough\nAdding toppings\nBaking\nThe final reveal"} onChange={(e) => setInput("scenePlan", e.target.value)} />
+                  {bam ? <BaminiField className="boxed" value={input.scenePlan || ""} placeholder="One scene per line, typed in Bamini" onChange={(v) => setInput("scenePlan", v)} /> : <textarea className="input tamil" rows={4} value={input.scenePlan || ""} placeholder={ta ? "ஒரு வரிக்கு ஒரு காட்சி, எ.கா.\nமாவு பிசைதல்\nமேல் பொருட்கள் சேர்த்தல்\nஅடுப்பில் சுடுதல்\nஇறுதிக் காட்சி" : "One scene per line, e.g.\nMaking the dough\nAdding toppings\nBaking\nThe final reveal"} onChange={(e) => setInput("scenePlan", e.target.value)} />}
                   <span className="field-hint">The script follows these in order, after the hook. Leave empty and the AI plans the scenes.</span>
                 </label>
                 <label className="field">
                   <span className="field-label">Who is it for?</span>
-                  <input className="input tamil" value={input.audience} placeholder={ta ? "எ.கா. கனடாவில் வேலை தேடும் தமிழர்கள்" : "e.g. Tamil newcomers in Canada looking for work"} onChange={(e) => setInput("audience", e.target.value)} />
+                  {bam ? <BaminiField className="boxed one" value={input.audience} placeholder="Who it is for, typed in Bamini" onChange={(v) => setInput("audience", v)} /> : <input className="input tamil" value={input.audience} placeholder={ta ? "எ.கா. கனடாவில் வேலை தேடும் தமிழர்கள்" : "e.g. Tamil newcomers in Canada looking for work"} onChange={(e) => setInput("audience", e.target.value)} />}
                 </label>
                 <label className="field">
                   <span className="field-label">Key message</span>
-                  <textarea className="input tamil" rows={2} value={input.keyMessage} placeholder={ta ? "பார்ப்பவர் நினைவில் வைக்க வேண்டிய ஒரு செய்தி" : "The one thing viewers should remember"} onChange={(e) => setInput("keyMessage", e.target.value)} />
+                  {bam ? <BaminiField className="boxed" value={input.keyMessage} placeholder="Key message, typed in Bamini" onChange={(v) => setInput("keyMessage", v)} /> : <textarea className="input tamil" rows={2} value={input.keyMessage} placeholder={ta ? "பார்ப்பவர் நினைவில் வைக்க வேண்டிய ஒரு செய்தி" : "The one thing viewers should remember"} onChange={(e) => setInput("keyMessage", e.target.value)} />}
                 </label>
               </div>
             </div>
@@ -719,7 +731,7 @@ export default function ReelWriter() {
                     ))}
                   </div>
                   <div className="rs-ask">
-                    <input className="input tamil" value={revise} placeholder={ta ? "உங்கள் மாற்றத்தை எழுதுங்கள், எ.கா. கட்டண உதவி பற்றியும் சொல்" : "Say what to change, e.g. mention the evening classes"} onChange={(e) => setRevise(e.target.value)} onKeyDown={(e) => e.key === "Enter" && reviseAll(revise)} />
+                    {bam ? <BaminiField className="boxed one" value={revise} placeholder="Say what to change, typed in Bamini" onChange={setRevise} onEnter={() => reviseAll(revise)} /> : <input className="input tamil" value={revise} placeholder={ta ? "உங்கள் மாற்றத்தை எழுதுங்கள், எ.கா. கட்டண உதவி பற்றியும் சொல்" : "Say what to change, e.g. mention the evening classes"} onChange={(e) => setRevise(e.target.value)} onKeyDown={(e) => e.key === "Enter" && reviseAll(revise)} />}
                     <button type="button" className="btn primary" disabled={!!busy || !revise.trim()} onClick={() => reviseAll(revise)}>
                       {busy === "revise" ? <RefreshCw size={15} className="spin" /> : <Sparkles size={15} />} Change
                     </button>
@@ -781,7 +793,7 @@ export default function ReelWriter() {
 
                       {askScene === i ? (
                         <div className="rs-ask no-print">
-                          <input autoFocus className="input tamil" value={askText} placeholder={ta ? "இந்தக் காட்சியில் என்ன மாற்ற வேண்டும்?" : "What should change in this scene?"} onChange={(e) => setAskText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && reviseScene(i)} />
+                          {bam ? <BaminiField className="boxed one" value={askText} placeholder="What should change in this scene? (Bamini)" onChange={setAskText} onEnter={() => reviseScene(i)} /> : <input autoFocus className="input tamil" value={askText} placeholder={ta ? "இந்தக் காட்சியில் என்ன மாற்ற வேண்டும்?" : "What should change in this scene?"} onChange={(e) => setAskText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && reviseScene(i)} />}
                           <button type="button" className="btn primary" disabled={!!busy || !askText.trim()} onClick={() => reviseScene(i)}>
                             {busy === `scene-${i}` ? <RefreshCw size={15} className="spin" /> : <Sparkles size={15} />} Change
                           </button>

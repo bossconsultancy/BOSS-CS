@@ -455,7 +455,11 @@ a.brand-mark { color: inherit; text-decoration: none; }
 
 /* reel script writer: Bamini typing */
 @font-face { font-family: "Bamini12"; src: url("/booklet/assets/742f3e652f9b834e.ttf") format("truetype"); font-display: block; }
-.rs-bam { font-family: "Bamini12", serif; font-size: 18px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; min-height: 34px; cursor: text; outline: none; }
+.rs-app .rs-bam, .rs-app .input.rs-bam, .rs-title-row .rs-bam.big { font-family: "Bamini12", serif !important; }
+.rs-app .rs-bam .lat { font-family: "DM Sans", system-ui, sans-serif !important; }
+.rs-app .rs-bam.boxed { border-color: var(--line); background: #fff; min-height: 64px; }
+.rs-app .rs-bam.boxed.one { min-height: 38px; }
+.rs-bam { font-size: 18px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; min-height: 34px; cursor: text; outline: none; }
 .rs-bam.big { font-size: 21px; }
 .rs-bam .lat { font-family: "DM Sans", system-ui, sans-serif; font-size: 0.8em; }
 .rs-bam:empty::before { content: attr(data-ph); color: var(--muted); font-family: "DM Sans", sans-serif; font-size: 13px; }
