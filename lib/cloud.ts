@@ -12,7 +12,7 @@ import type { Project } from "./types";
 const MOCK = process.env.MOCK_CLOUD === "1"; // local testing only: stores files in a temp folder
 
 export function cloudEnabled(): boolean {
-  return MOCK || Boolean(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID);
+  return MOCK || Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 }
 
 export function isValidId(id: string): boolean {
@@ -166,7 +166,7 @@ export class ConflictError extends Error {
   }
 }
 
-export async function saveCloudProject(project: Project, etag: string | null, overwrite = false): Promise<{ project: Project; etag: string }> {
+export async function saveCloudProject(project: Project, etag: string | null): Promise<{ project: Project; etag: string }> {
   const p: Project = JSON.parse(JSON.stringify(project));
   let newPhoto = false;
   if (p.design?.photo?.src?.startsWith("data:")) {
@@ -176,13 +176,13 @@ export async function saveCloudProject(project: Project, etag: string | null, ov
   const body = JSON.stringify(p);
   try {
     const res = MOCK
-      ? await (await mockFs()).write(projectPath(p.id), body, overwrite ? { allowOverwrite: true } : etag ? { ifMatch: etag } : { allowOverwrite: false })
+      ? await (await mockFs()).write(projectPath(p.id), body, etag ? { ifMatch: etag } : { allowOverwrite: false })
       : await put(projectPath(p.id), body, {
       access: "private",
       contentType: "application/json",
       addRandomSuffix: false,
       cacheControlMaxAge: 60,
-      ...(overwrite ? { allowOverwrite: true } : etag ? { ifMatch: etag } : { allowOverwrite: false }),
+      ...(etag ? { ifMatch: etag } : { allowOverwrite: false }),
     });
     if (newPhoto) cleanupPhotos(p.id, p.design.photo.src);
     return { project: p, etag: res.etag };
@@ -207,110 +207,4 @@ export async function readPhoto(pathname: string): Promise<{ statusCode: number;
     return { statusCode: 200, stream: new Blob([new Uint8Array(r.buf)]).stream(), blob: { contentType: type } };
   }
   return get(pathname, { access: "private" });
-}
-
-/* ---- Company profile booklet (one shared, editable copy for the whole team) ---- */
-
-export type BookletLang = "ta" | "en";
-const bookletPath = (lang: BookletLang) => (lang === "en" ? "booklet/current-en.html" : "booklet/current.html");
-
-export async function loadCloudBooklet(lang: BookletLang = "ta"): Promise<{ html: string; etag: string } | null> {
-  const r = await readText(bookletPath(lang));
-  return r ? { html: r.text, etag: r.etag } : null;
-}
-
-export class BookletConflictError extends Error {
-  constructor() {
-    super("conflict");
-  }
-}
-
-/** Saves the edited booklet. `etag` guards against overwriting someone else's newer save. */
-export async function saveCloudBooklet(html: string, etag: string | null, lang: BookletLang = "ta", overwrite = false): Promise<{ etag: string }> {
-  const BOOKLET_PATH = bookletPath(lang);
-  try {
-    const res = MOCK
-      ? await (await mockFs()).write(BOOKLET_PATH, html, overwrite ? { allowOverwrite: true } : etag ? { ifMatch: etag } : { allowOverwrite: false })
-      : await put(BOOKLET_PATH, html, {
-          access: "private",
-          contentType: "text/html; charset=utf-8",
-          addRandomSuffix: false,
-          cacheControlMaxAge: 60,
-          ...(overwrite ? { allowOverwrite: true } : etag ? { ifMatch: etag } : { allowOverwrite: false }),
-        });
-    return { etag: res.etag };
-  } catch (e) {
-    if (e instanceof BlobPreconditionFailedError || (e instanceof Error && /already exists|precondition/i.test(e.message))) throw new BookletConflictError();
-    throw e;
-  }
-}
-
-/** "Back to the original": moves the team's edited copy to trash (recoverable by an admin). */
-export async function resetCloudBooklet(lang: BookletLang = "ta"): Promise<void> {
-  const BOOKLET_PATH = bookletPath(lang);
-  const to = `trash/booklet-${lang}-${Date.now()}.html`;
-  try {
-    if (MOCK) return (await mockFs()).rename(BOOKLET_PATH, to);
-    await rename(BOOKLET_PATH, to, { access: "private" });
-  } catch {
-    // nothing saved yet
-  }
-}
-
-/** Stores a photo placed into the booklet and returns its app URL. */
-export async function storeBookletPhoto(dataUrl: string): Promise<string> {
-  return storePhoto("booklet", dataUrl);
-}
-
-/* ---- General flyers (notices, announcements…): one editable page each, latest save wins ---- */
-
-export interface GeneralDoc {
-  id: string;
-  name: string;
-  html: string;
-  updatedAt: number;
-  updatedBy?: string;
-}
-const generalPath = (id: string) => `general/${id}.json`;
-
-export async function listGeneral(): Promise<GeneralDoc[]> {
-  const paths: string[] = [];
-  if (MOCK) paths.push(...(await (await mockFs()).list("general/")).map((b) => b.pathname));
-  else {
-    let cursor: string | undefined;
-    do {
-      const page = await list({ prefix: "general/", limit: 1000, cursor });
-      paths.push(...page.blobs.map((b) => b.pathname));
-      cursor = page.hasMore ? page.cursor : undefined;
-    } while (cursor);
-  }
-  const out: GeneralDoc[] = [];
-  await Promise.all(paths.filter((p) => p.endsWith(".json")).map(async (p) => {
-    const r = await readText(p).catch(() => null);
-    if (r) try { out.push(JSON.parse(r.text)); } catch { /* skip */ }
-  }));
-  return out.sort((a, b) => b.updatedAt - a.updatedAt);
-}
-
-export async function loadGeneral(id: string): Promise<{ doc: GeneralDoc; etag: string } | null> {
-  const r = await readText(generalPath(id));
-  return r ? { doc: JSON.parse(r.text) as GeneralDoc, etag: r.etag } : null;
-}
-
-export async function saveGeneral(doc: GeneralDoc): Promise<{ etag: string }> {
-  const body = JSON.stringify(doc);
-  const res = MOCK
-    ? await (await mockFs()).write(generalPath(doc.id), body, { allowOverwrite: true })
-    : await put(generalPath(doc.id), body, { access: "private", contentType: "application/json", addRandomSuffix: false, allowOverwrite: true, cacheControlMaxAge: 60 });
-  return { etag: res.etag };
-}
-
-export async function trashGeneral(id: string): Promise<void> {
-  const to = `trash/general-${id}-${Date.now()}.json`;
-  if (MOCK) return (await mockFs()).rename(generalPath(id), to);
-  await rename(generalPath(id), to, { access: "private" });
-}
-
-export async function storeGeneralPhoto(dataUrl: string): Promise<string> {
-  return storePhoto("general", dataUrl);
 }

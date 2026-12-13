@@ -1,15 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, BookOpen, Check, CloudOff, Redo2, Undo2, Copy, Download, FileDown, FileUp, FolderOpen, ImageDown, Plus, Printer, RefreshCw, Search, Sparkles, Trash2, Upload, Users, X, Home, LayoutGrid } from "lucide-react";
-import FlyerGallery from "./FlyerGallery";
-import { useFlyerEdit } from "./FlyerEdit";
-import Flyer, { FLYER_H, FLYER_W, PAGE_GAP, type FitInfo, type FlyerHandle } from "./Flyer";
+import { BookOpen, Check, CloudOff, Redo2, Undo2, Copy, Download, FileDown, FileUp, FolderOpen, ImageDown, Plus, Printer, RefreshCw, Search, Sparkles, Trash2, Upload, Users, X, Clapperboard } from "lucide-react";
+import Flyer, { FLYER_H, FLYER_W, type FitInfo, type FlyerHandle } from "./Flyer";
 import { BrandPanel, ContentPanel, DesignPanel, PhotoPanel } from "./Panels";
 import { Toggle } from "./ui";
 import { buildImagePrompt } from "@/lib/prompt";
-import { TEMPLATES, defaultDesign, newId, type Template } from "@/lib/samples";
-import { loadMaster } from "@/lib/masters";
+import { TEMPLATES, defaultDesign, newId, projectFromTemplate } from "@/lib/samples";
 import { deleteProject, lastProjectId, listProjects, loadDefaultBrand, loadProject, saveDefaultBrand, saveProject } from "@/lib/storage";
 import { exportJson, exportPdf, exportPng, exportSocialJpg } from "@/lib/exporters";
 import { getStatus, getUserName, setUserName, teamDelete, teamList, teamLoad, teamSave, type TeamSummary } from "@/lib/teamApi";
@@ -24,7 +21,6 @@ function blankProject(): Project {
 export default function Studio() {
   const [project, setProject] = useState<Project | null>(null);
   const [tab, setTab] = useState<Tab>("start");
-  const [view, setView] = useState<"gallery" | "editor">("gallery");
   const [pasted, setPasted] = useState("");
   const [alsoPhoto, setAlsoPhoto] = useState(true);
   const [parsing, setParsing] = useState(false);
@@ -52,7 +48,6 @@ export default function Studio() {
   const saveSeq = useRef(0);
   const flyerRef = useRef<FlyerHandle>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const previewRef = useRef<HTMLDivElement>(null);
   const importRef = useRef<HTMLInputElement>(null);
 
   // load the last flyer (team library first, then this browser), or start from the PSW template
@@ -80,7 +75,8 @@ export default function Studio() {
         setProject(p);
         setTab("content");
       } else {
-        const t = blankProject();
+        const t = projectFromTemplate(TEMPLATES[3]);
+        t.brand = loadDefaultBrand();
         lastSaved.current = JSON.stringify(t);
         setProject(t);
       }
@@ -103,7 +99,7 @@ export default function Studio() {
       const name = getUserName();
       const payload: Project = { ...p, updatedBy: name || p.updatedBy, createdBy: p.createdBy || name };
       const etag = opts.etag !== undefined ? opts.etag : etags.current.get(p.id) || null;
-      const r = await teamSave(payload, etag, true);
+      const r = await teamSave(payload, etag);
       if (seq !== saveSeq.current && r.ok) {
         etags.current.set(p.id, r.etag);
         return;
@@ -122,9 +118,12 @@ export default function Studio() {
           lastSaved.current = JSON.stringify(next);
           return next;
         });
+      } else if (r.conflict) {
+        setSaveState("conflict");
+        setConflict(r.current);
       } else {
         setSaveState("error");
-        setSaveError(r.conflict ? "Could not save yet. Trying again…" : r.error);
+        setSaveError(r.error);
       }
     },
     [cloud],
@@ -144,49 +143,6 @@ export default function Studio() {
     return () => clearTimeout(h);
   }, [saveState, project, saveNow]);
 
-  // the browser Back button leaves the editor for the flyer list, like a normal page
-  useEffect(() => {
-    if (view !== "editor") return;
-    if (!history.state?.fe) history.pushState({ ...(history.state || {}), fe: 1 }, "");
-    const on = () => {
-      if (projectRef.current) saveNow(projectRef.current);
-      setView("gallery");
-    };
-    window.addEventListener("popstate", on);
-    return () => window.removeEventListener("popstate", on);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view]);
-  const goBack = () => {
-    if (project) saveNow(project);
-    if (history.state?.fe) history.back();
-    else setView("gallery");
-  };
-
-  // live updates: when you are not typing, pick up a teammate's newer save automatically (like Google Docs)
-  const lastEdit = useRef(0);
-  useEffect(() => {
-    if (!cloud || view !== "editor" || !project) return;
-    const id = project.id;
-    const h = setInterval(async () => {
-      const cur = projectRef.current;
-      if (!cur || cur.id !== id) return;
-      if (Date.now() - lastEdit.current < 5000) return;
-      if (JSON.stringify(cur) !== lastSaved.current) return;
-      if (document.querySelector('[contenteditable="true"]')) return;
-      const r = await teamLoad(id).catch(() => null);
-      if (!r || r.etag === etags.current.get(id)) return;
-      if ((r.project.updatedAt || 0) <= (cur.updatedAt || 0)) { etags.current.set(id, r.etag); return; }
-      const now = projectRef.current;
-      if (!now || now.id !== id || JSON.stringify(now) !== lastSaved.current || Date.now() - lastEdit.current < 5000) return;
-      etags.current.set(id, r.etag);
-      lastSaved.current = JSON.stringify(r.project);
-      setProject(r.project);
-      if (r.project.updatedBy && r.project.updatedBy !== getUserName()) flash(`Updated with ${r.project.updatedBy}’s changes`);
-    }, 8000);
-    return () => clearInterval(h);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cloud, view, project?.id]);
-
   const openProject = (p: Project, etag?: string) => {
     if (etag) etags.current.set(p.id, etag);
     lastSaved.current = etag ? JSON.stringify(p) : "";
@@ -195,14 +151,6 @@ export default function Studio() {
     setProject(p);
     setMissing([]);
     setTab("content");
-  };
-
-  /** Opens the ONE master flyer for a program (everyone edits the same flyer, no copies). */
-  const openMaster = async (t: Template) => {
-    if (project) saveNow(project);
-    const r = await loadMaster(t, !!cloud);
-    openProject(r.project, r.etag);
-    setView("editor");
   };
 
   const startBlank = () => {
@@ -289,7 +237,6 @@ export default function Studio() {
   };
 
   const update = useCallback((patch: Partial<Project>) => {
-    lastEdit.current = Date.now();
     remember(changeKey(patch));
     setProject((p) => (p ? { ...p, ...patch, updatedAt: Date.now() } : p));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -383,15 +330,13 @@ export default function Studio() {
 
   const doExport = async (kind: "png" | "pdf" | "jpg") => {
     const node = flyerRef.current?.node;
-    const node2 = flyerRef.current?.node2 || null;
     if (!node || !project) return;
-    fe.clear();
     setBusy(kind);
     setError("");
     try {
-      if (kind === "png") await exportPng(node, project.name, node2);
-      else if (kind === "pdf") await exportPdf(node, project.name, node2);
-      else await exportSocialJpg(node, project.name, node2);
+      if (kind === "png") await exportPng(node, project.name);
+      else if (kind === "pdf") await exportPdf(node, project.name);
+      else await exportSocialJpg(node, project.name);
     } catch (e) {
       setError(`Export failed: ${e instanceof Error ? e.message : "unknown error"}`);
     } finally {
@@ -404,33 +349,19 @@ export default function Studio() {
     if (cloud) loadTeam();
   };
 
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  const fe = useFlyerEdit({ box: previewRef, project, update, scale, onPhoto: () => setTab("photo") });
-
-  if (view === "gallery")
-    return (
-      <FlyerGallery
-        cloud={cloud}
-        onOpen={(p, etag) => { if (project) saveNow(project); openProject(p, etag); setView("editor"); }}
-        onOpenMaster={openMaster}
-        onNew={() => { if (project) saveNow(project); const p = blankProject(); lastSaved.current = JSON.stringify(p); setConflict(null); setSaveState("idle"); setProject(p); setPasted(""); setMissing([]); setTab("start"); setView("editor"); }}
-      />
-    );
   if (!project) return <div className="loading">Loading…</div>;
 
   const scaledW = FLYER_W * scale;
-  const pages = fit.pages === 2 ? 2 : 1;
-  const scaledH = (FLYER_H * pages + PAGE_GAP * (pages - 1)) * scale;
+  const scaledH = FLYER_H * scale;
 
   return (
     <div className="app">
       <header className="topbar">
-        <button type="button" className="back-link" title="Back" onClick={goBack}><ArrowLeft size={18} /></button>
-        <a className="brand-mark" href="/flyers/programs" onClick={(e) => { e.preventDefault(); goBack(); }}>
+        <div className="brand-mark">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo-navy.svg" alt="BOSS" />
           <span>Flyer Studio</span>
-        </a>
+        </div>
         <input className="input name-input" value={project.name} onChange={(e) => update({ name: e.target.value })} aria-label="Flyer name" />
         {cloud ? (
           <span className={`save-state ${saveState}`} title={saveError || undefined}>
@@ -438,6 +369,7 @@ export default function Studio() {
             {saveState === "saved" ? <><Check size={13} /> Saved to team library</> : null}
             {saveState === "idle" ? <><Users size={13} /> Team library</> : null}
             {saveState === "error" ? <><CloudOff size={13} /> Not saved, retrying</> : null}
+            {saveState === "conflict" ? <><CloudOff size={13} /> Needs your choice</> : null}
           </span>
         ) : cloud === false ? (
           <span className="save-state local" title="Ask your admin to connect Vercel Blob storage to share flyers">Saved on this computer only</span>
@@ -455,14 +387,11 @@ export default function Studio() {
           <button type="button" className="btn" onClick={() => { const p = blankProject(); lastSaved.current = JSON.stringify(p); setConflict(null); setSaveState("idle"); setProject(p); setPasted(""); setMissing([]); setTab("start"); }}>
             <Plus size={15} /> New
           </button>
-          <a className="btn" href="/" title="All BOSS tools">
-            <Home size={15} /> Home
-          </a>
-          <button type="button" className="btn" onClick={goBack} title="See all flyers">
-            <LayoutGrid size={15} /> All flyers
-          </button>
-          <a className="btn" href="/booklet" title="The company profile booklet">
+          <a className="btn" href="/booklet" title="The 40 page Tamil company profile">
             <BookOpen size={15} /> Booklet
+          </a>
+          <a className="btn" href="/reels" title="Tamil scripts for Reels, Shorts and YouTube">
+            <Clapperboard size={15} /> Reel scripts
           </a>
           <button type="button" className="btn" onClick={openLibrary}>
             <FolderOpen size={15} /> {cloud ? "Team flyers" : "My flyers"}
@@ -499,11 +428,45 @@ export default function Studio() {
             ))}
           </nav>
           <div className="panel-scroll">
-            {fe.card}
             {error ? (
               <div className="note error">
                 {error}
                 <button type="button" className="icon-btn" onClick={() => setError("")} aria-label="Dismiss"><X size={14} /></button>
+              </div>
+            ) : null}
+            {conflict !== undefined && saveState === "conflict" ? (
+              <div className="note warn conflict">
+                <b>{conflict ? `${conflict.project.updatedBy || "A teammate"} changed this flyer` : "This flyer was deleted"} while you were editing.</b>
+                <span>Choose what to keep:</span>
+                <div className="conflict-actions">
+                  {conflict ? (
+                    <button type="button" className="btn small" onClick={() => openProject(conflict.project, conflict.etag)}>Load their version</button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => {
+                      const etag = conflict ? conflict.etag : null;
+                      setConflict(null);
+                      saveNow(project, { etag, force: true });
+                    }}
+                  >
+                    Keep mine (replace theirs)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => {
+                      const copy: Project = { ...project, id: newId(), name: `${project.name} (my copy)`, createdBy: undefined, updatedAt: Date.now() };
+                      lastSaved.current = "";
+                      setConflict(null);
+                      setSaveState("idle");
+                      setProject(copy);
+                    }}
+                  >
+                    Save mine as a copy
+                  </button>
+                </div>
               </div>
             ) : null}
             {saveState === "error" && saveError ? <div className="note warn">{saveError}</div> : null}
@@ -518,6 +481,7 @@ export default function Studio() {
                 <div className="card open">
                   <div className="card-body">
                     <h3 className="h3">Paste the course information</h3>
+                    <p className="note">Paste anything: a brochure, a website page, an email or notes. AI fills in the flyer using only those facts. You can edit everything afterwards.</p>
                     <textarea className="input paste" rows={14} value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder={"Program: Personal Support Worker\nDuration: 6 months, 700 hours including 300 hours clinical placement\nFee: $5,500\nWhat you will learn: ...\nCareers: ...\nAdmission: ..."} />
                     <Toggle label="Also generate a photo" checked={alsoPhoto} onChange={setAlsoPhoto} />
                     <button type="button" className="btn primary wide" disabled={parsing || pasted.trim().length < 20} onClick={runParse}>
@@ -529,14 +493,23 @@ export default function Studio() {
                 </div>
                 <div className="card open">
                   <div className="card-body">
-                    <h3 className="h3">Open a program flyer (master copy)</h3>
+                    <h3 className="h3">Or start from an existing flyer</h3>
                     <div className="template-list">
                       {TEMPLATES.map((t) => (
                         <button
                           type="button"
                           key={t.id}
                           className="btn ghost"
-                          onClick={() => openMaster(t)}
+                          onClick={() => {
+                            const p = projectFromTemplate(t);
+                            p.brand = loadDefaultBrand();
+                            lastSaved.current = JSON.stringify(p);
+                            setSaveState("idle");
+                            setConflict(null);
+                            setProject(p);
+                            setMissing([]);
+                            setTab("content");
+                          }}
                         >
                           {t.name}
                         </button>
@@ -593,12 +566,12 @@ export default function Studio() {
             )}
             {generating ? <span className="pill"><RefreshCw size={12} className="spin" /> Generating photo…</span> : null}
           </div>
-          <div className="preview-box fe-box" ref={previewRef} style={{ width: scaledW, height: scaledH }}>
+          <div className="preview-box" style={{ width: scaledW, height: scaledH }}>
             <div className="preview-scale" style={{ transform: `scale(${scale})` }}>
               <Flyer ref={flyerRef} content={project.content} design={project.design} brand={project.brand} onFit={setFit} />
             </div>
           </div>
-          {fe.overlays}
+          <p className="stage-foot">US Letter with 0.125 in bleed (8.75 x 11.25 in). Keep important text away from the edges.</p>
         </section>
       </div>
 
@@ -612,6 +585,7 @@ export default function Studio() {
 
             {cloud ? (
               <>
+                <p className="note">Everyone on the team sees these flyers. Changes save automatically.</p>
                 <div className="search-row">
                   <Search size={15} />
                   <input className="input" placeholder="Search flyers" value={teamQuery} onChange={(e) => setTeamQuery(e.target.value)} />
@@ -646,6 +620,22 @@ export default function Studio() {
                               {new Date(t.updatedAt).toLocaleString()}
                             </small>
                           </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Make a copy"
+                          aria-label="Make a copy"
+                          onClick={async () => {
+                            const r = await teamLoad(t.id);
+                            if (!r) return;
+                            const copy: Project = { ...r.project, id: newId(), name: `${r.project.name} (copy)`, createdBy: undefined, updatedAt: Date.now() };
+                            openProject(copy);
+                            setLibrary(null);
+                            flash("Copy created. It saves to the team library as you edit.");
+                          }}
+                        >
+                          <Copy size={14} />
                         </button>
                         <button
                           type="button"
@@ -711,7 +701,7 @@ export default function Studio() {
                           <small>{new Date(p.updatedAt).toLocaleString()}</small>
                         </span>
                       </button>
-                      
+                      <button type="button" className="icon-btn" title="Duplicate" aria-label="Duplicate" onClick={async () => { const d = { ...p, id: newId(), name: `${p.name} (copy)`, updatedAt: Date.now() }; await saveProject(d); setLibrary(await listProjects()); }}><Copy size={14} /></button>
                       <button
                         type="button"
                         className={`icon-btn ${confirmDel === p.id ? "danger" : ""}`}

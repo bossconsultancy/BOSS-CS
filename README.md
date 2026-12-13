@@ -1,34 +1,4 @@
-# BOSS Studio
-
-One website for the BOSS team, behind one password. The home page has four tiles:
-
-| Tile | Address | What it does |
-|---|---|---|
-| Department news | `/news` | Pulls today's verified topics for each department and designs the posts (English or தமிழ்). |
-| Social media posts | `/social` | Turn your own idea into a post or carousel, in English or Tamil. Tamil is rewritten naturally, not translated word for word. |
-| Flyers | `/flyers` | Program flyers from pasted course details (the former BOSS Flyer Studio). |
-| Company profile booklet | `/booklet` | The 40-page booklet in Tamil **and English**, edited like Figma (see below). |
-
-## Settings on Vercel (Project > Settings > Environment Variables)
-
-Required: `OPENAI_API_KEY`, `APP_PASSWORD`, and Blob storage connected (adds `BLOB_READ_WRITE_TOKEN`).
-Optional: `OPENAI_IMAGE_MODEL`, `OPENAI_IMAGE_QUALITY` (posts use medium, about $0.05 a post), `SOCIAL_TEXT_MODEL` (default `gpt-4o-mini`), `OPENAI_DESIGN_MODEL`, `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` (free backup image maker), `DAILY_AI_LIMIT`.
-Turn on **Fluid Compute** so image requests are not cut off. After adding a setting, redeploy.
-
-Posts saved on the old Render site (Cloudflare KV) do not move over. Once this site is live, the Render site can be switched off.
-
-## Booklet editing (Tamil and English)
-
-- Switch language with **தமிழ் | English** in the top bar. Each language has its own saved copy, shared with the whole team.
-- Every title, paragraph, photo, line and box is its own layer (nothing is grouped).
-- Point at anything: a blue outline and a pencil appear. Click the pencil, double-click, or press Enter to type in text.
-- Click to select, drag to move, pull a handle to resize (hold Shift on a photo corner to keep its shape). Arrow keys nudge 1px, Shift + arrow nudges 10px. Delete removes the layer, and Esc lets go.
-- Undo and redo: Cmd/Ctrl + Z and Cmd/Ctrl + Shift + Z.
-- Download PDF, PNG or HTML for the language you are viewing.
-
----
-
-# Flyers (former BOSS Flyer Studio)
+# BOSS Flyer Studio
 
 A small website for the BOSS team: paste course information, and it builds a print-ready program flyer in the BOSS design, with an AI-generated photo. Everything can be edited before downloading.
 
@@ -100,12 +70,28 @@ Open **Booklet** in the top bar (or go to `/booklet`). The 40 page Tamil company
 
 Apart from **Ask for a change**, nothing on this page uses AI, so day to day editing costs nothing. To replace the booklet with a newer version, drop the new `pages.html`, `booklet.css` and `assets/` into `public/booklet/`.
 
+## Reel Script Writer
+
+Open **Reel scripts** in the top bar (or go to `/reels`). It writes hook-first video scripts for Instagram Reels, YouTube Shorts, Facebook Reels, TikTok, WhatsApp Status and YouTube.
+
+- **Tamil first**: scripts are written in proper Tamil (choose proper written Tamil or natural spoken Tamil, never Tanglish). Every English word goes in brackets, for example கணினி (Computer) or (PSW). A badge checks the whole script, and **Fix** puts any loose English words into brackets. English scripts are also available.
+- **Settings**: topic, platform, length (15 seconds to 5 minutes), tone, hook style, audience and key message. Start from one of the ideas, or press **Use a flyer** to pull the facts from a saved flyer. You can also paste course details, add a reference link or a reference image. The script only uses facts you give it.
+- **What you get**: three title / cover options, the hook, scene by scene voice-over with start times, on-screen text, visuals and B-roll, the call to action, a post caption, hashtags, a music suggestion and retention notes.
+- **Editing**: every line can be typed over. Add, duplicate, move and delete scenes, pick the main title, and **Re-time from speech** sets the start times from how long each line takes to say. The time badge compares the spoken length with the target.
+- **Ask for a change**: quick buttons (shorter, longer, stronger hook, simpler Tamil, more emotional, lighter) or your own words, for the whole script or for one scene (the wand button on a scene).
+- **AI video prompt**: turns the scenes into one detailed prompt for Veo, Sora, Kling or Runway.
+- **Undo / Redo**, **Copy script**, **TXT** download, **Print** (a clean shooting sheet, or Save as PDF) and a **Teleprompter** with speed, size and mirror for recording.
+- **Saving**: scripts are kept in this browser under **My scripts**. Use Export file / Import file to share one.
+
+Writing a script, changing it and building the video prompt each use one OpenAI text request (`OPENAI_TEXT_MODEL`, a few cents at most). Editing, printing and the teleprompter are free. For testing without a key, set `MOCK_OPENAI=1` to get a sample Tamil script.
+
 ## Costs
 
 - **OpenAI** (your API key) is the only AI cost:
   - **Create flyer** reading pasted text is one small text request (a fraction of a cent to a few cents).
   - **Generate photo** is one image request, the main cost (roughly tens of cents per photo at high quality, less at medium or low).
   - Set a monthly budget limit at platform.openai.com > Settings > Limits.
+- **Reel scripts**: writing, changing a script or building the video prompt is one small text request each.
 - **Free**: editing text, colours and layout, uploading your own photo, and downloading PDF, PNG or JPG use no AI.
 - **Vercel** hosting and Blob storage are free on the Hobby plan within its monthly limits, which a team flyer library will not come close to. Vercel's Hobby plan is meant for non-commercial use; move to Pro if Vercel asks.
 - Claude is not used by the app at all.
