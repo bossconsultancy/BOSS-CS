@@ -46,7 +46,7 @@ export function AiIssueBanner() {
       <div className="flex flex-wrap items-start gap-4 rounded-2xl border border-ink bg-card p-5 shadow-[0_10px_28px_rgba(38,57,74,0.10)]">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-live font-display text-xl font-bold text-white">!</div>
         <div className="min-w-[240px] flex-1">
-          <div className="font-display text-[22px] font-[650] leading-tight">Automatic images aren’t switched on</div>
+          <div className="font-display text-[22px] font-[650] leading-tight">The AI writer isn’t switched on</div>
           <p className="mt-1 text-[15px] leading-relaxed text-ink2">{aiIssue}</p>
         </div>
         <div className="flex gap-2">

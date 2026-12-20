@@ -5,6 +5,11 @@ import { CATEGORY_LIST, CategoryId, FormatId, normaliseStyle, PostType, StyleId 
 import { Idea, Source } from '@/lib/social/ideas'
 import { PostContent } from '@/lib/social/post'
 import { idbGet, idbSet } from '@/lib/social/idb'
+import type { DesignLang, DesignSpec, DesignFields } from '@/lib/social/design/templates'
+import { postToDesign } from '@/lib/social/design/fromPost'
+import { renderDesign } from '@/lib/social/design/render'
+
+const toDesignFormat = (f: FormatId) => (f === 'square' ? 'square' : f === 'story' ? 'story' : 'ig_post') as 'square' | 'story' | 'ig_post'
 
 /* ---------------- Types ---------------- */
 
@@ -52,6 +57,10 @@ export interface Job {
   slides?: number
   /** Saved to the cloud library. */
   synced?: boolean
+  /** The code-built design (layout, colour, photo, words in English and Tamil). */
+  design?: DesignSpec
+  /** Language the post is drawn in. */
+  lang?: DesignLang
 }
 
 export interface Kit {
@@ -95,6 +104,8 @@ export interface DeskState {
   createPosts: (briefs: Brief[], origin: Job['origin'], variations?: number) => void
   refine: (job: Job, instruction: string) => void
   redesign: (job: Job, post: PostContent) => void
+  /** Redraw a post from an edited design (in place). */
+  saveDesign: (job: Job, spec: DesignSpec, lang: DesignLang) => Promise<void>
   removeJob: (id: string) => void
   /** Same design (or whole carousel), words translated to Tamil. */
   makeTamil: (job: Job) => void
@@ -438,33 +449,40 @@ export function DeskProvider({ children, initialTab = 'wire', mode = 'news' }: {
     setJobs((js) => js.map((j) => (j.id === id ? { ...j, ...patch } : j)))
   }, [])
 
+  /** Draws the post in the browser with the BOSS design templates (no AI image cost). */
   const design = useCallback(
-    async (job: Job, post: PostContent, deckRef?: string): Promise<string | undefined> => {
-      const k = kitRef.current
+    async (job: Job, post: PostContent, _deckRef?: string, spec?: DesignSpec): Promise<string | undefined> => {
       patchJob(job.id, { status: 'designing', post })
       try {
-        const r = await designLimit.current(() =>
-          api<{ image: string; base?: string }>('/api/generate-design', {
-            post,
-            style: job.style,
-            format: job.format,
-            showPoints: k.showPoints && post.points.length > 0,
-            showExtension: k.showExtension,
-            references: post.news ? [] : k.refs,
-            variation: job.variation,
-            extra: k.extra,
-            quality: k.quality,
-            deckRef,
-          })
-        )
-        patchJob(job.id, { status: 'done', image: r.image, base: r.base, finished: Date.now() })
-        return r.base || r.image
+        const lang: DesignLang = job.lang ?? (post.language === 'Tamil' || kitRef.current.language === 'Tamil' ? 'ta' : 'en')
+        const d = spec ?? job.design ?? postToDesign(post, { slide: job.slide, total: job.slides, variation: job.variation, tamil: lang === 'ta' })
+        const image = await renderDesign(d, lang, toDesignFormat(job.format))
+        patchJob(job.id, { status: 'done', image, base: image, design: d, lang, finished: Date.now(), synced: false })
+        return image
       } catch (e) {
         patchJob(job.id, { status: 'error', error: e instanceof Error ? e.message : 'Design failed' })
         return undefined
       }
     },
-    [api, patchJob]
+    [patchJob]
+  )
+
+  const saveDesign = useCallback(
+    async (job: Job, spec: DesignSpec, lang: DesignLang) => {
+      const image = await renderDesign(spec, lang, toDesignFormat(job.format))
+      const caption = (lang === 'ta' ? spec.ta?.caption : spec.en.caption) || job.post?.caption || ''
+      patchJob(job.id, {
+        image,
+        base: image,
+        design: spec,
+        lang,
+        status: 'done',
+        finished: Date.now(),
+        synced: false,
+        post: job.post ? { ...job.post, caption, language: lang === 'ta' ? 'Tamil' : job.post.language === 'Tamil' ? undefined : job.post.language } : job.post,
+      })
+    },
+    [patchJob]
   )
 
   const createPosts = useCallback(
@@ -531,17 +549,17 @@ export function DeskProvider({ children, initialTab = 'wire', mode = 'news' }: {
 
   const refine = useCallback(
     (src: Job, instruction: string) => {
-      if (!src.image || !src.post) return
-      const job: Job = { ...src, id: uid(), status: 'designing', image: undefined, base: undefined, error: undefined, started: Date.now(), origin: 'refine', note: instruction }
+      if (!src.post) return
+      const lang: DesignLang = src.lang ?? 'en'
+      const spec = src.design ?? postToDesign(src.post, { slide: src.slide, total: src.slides, variation: src.variation, tamil: lang === 'ta' })
+      const job: Job = { ...src, id: uid(), status: 'designing', image: undefined, base: undefined, error: undefined, started: Date.now(), origin: 'refine', note: instruction, synced: false }
       setJobs((js) => [job, ...js])
-      const k = kitRef.current
-      designLimit.current(() =>
-        api<{ image: string; base?: string }>('/api/refine', { image: src.base || src.image, instruction, post: src.post, format: src.format, quality: k.quality })
-      )
-        .then((r) => patchJob(job.id, { status: 'done', image: r.image, base: r.base, finished: Date.now() }))
-        .catch((e) => patchJob(job.id, { status: 'error', error: e instanceof Error ? e.message : 'Refine failed' }))
+      const fields = (lang === 'ta' ? spec.ta : spec.en) || spec.en
+      api<{ fields: DesignFields; template?: DesignSpec['template']; photo?: string }>('/api/design-text', { mode: 'edit', fields, instruction, template: spec.template, photo: spec.photo })
+        .then((r) => design(job, src.post!, undefined, { ...spec, [lang]: r.fields, ...(r.template ? { template: r.template } : {}), ...(r.photo ? { photo: r.photo, focus: '50% 40%', cutout: false } : {}) }))
+        .catch((e) => patchJob(job.id, { status: 'error', error: e instanceof Error ? e.message : 'Change failed' }))
     },
-    [api, patchJob]
+    [api, patchJob, design]
   )
 
   const redesign = useCallback(
@@ -560,7 +578,7 @@ export function DeskProvider({ children, initialTab = 'wire', mode = 'news' }: {
         ].filter(Boolean)
         if (changes.length) post = { ...edited, art: { ...before.art, prompt: `${before.art.prompt}\n\nTEXT CORRECTIONS FROM THE CLIENT (these override the text above): ${changes.join('; ')}.` } }
       }
-      const job: Job = { ...src, id: uid(), status: 'designing', image: undefined, base: undefined, error: undefined, post, started: Date.now(), origin: 'redesign', note: 'Edited text' }
+      const job: Job = { ...src, id: uid(), status: 'designing', image: undefined, base: undefined, error: undefined, post, started: Date.now(), origin: 'redesign', note: 'Edited text', design: undefined, synced: false }
       setJobs((js) => [job, ...js])
       // A carousel slide keeps matching its set: use another finished slide as the style reference.
       const sibling = src.deck ? jobsRef.current.find((j) => j.deck === src.deck && j.id !== src.id && j.status === 'done' && j.base) : undefined
@@ -576,42 +594,20 @@ export function DeskProvider({ children, initialTab = 'wire', mode = 'news' }: {
 
   const makeTamil = useCallback(
     (src: Job) => {
-      // A carousel is translated as a whole set (latest version of each slide).
+      // A carousel is done as a whole set (latest version of each slide), same designs, Tamil words.
       const sources = src.deck ? latestSlides(jobsRef.current.filter((j) => j.deck === src.deck && j.status === 'done')) : [src]
       const deck = src.deck ? uid() : undefined
       const now = Date.now()
-      const js: Job[] = sources.map((s) => ({ ...s, id: uid(), status: 'writing', image: undefined, base: undefined, error: undefined, started: now, finished: undefined, origin: 'tamil', note: 'Tamil version', deck, slide: deck ? s.slide : undefined }))
+      const js: Job[] = sources.map((s) => ({ ...s, id: uid(), status: 'writing', image: undefined, base: undefined, error: undefined, started: now, finished: undefined, origin: 'tamil', note: 'Tamil version', deck, slide: deck ? s.slide : undefined, lang: 'ta', synced: false }))
       setJobs((prev) => [...js, ...prev])
-      const k = kitRef.current
-      // Posts with an AI design brief: rewrite the brief in natural Tamil and make the post FRESH
-      // (same design idea, full quality). Carousels: slide 1 first, the rest match it.
-      if (sources.every((s) => s.post?.art?.prompt)) {
-        ;(async () => {
-          let ref: string | undefined
-          for (let i = 0; i < js.length; i++) {
-            const job = js[i]
-            try {
-              const { post } = await api<{ post: PostContent }>('/api/tamil-version', { post: sources[i].post })
-              const base = await design(job, post, i > 0 ? ref : undefined)
-              if (i === 0) ref = base
-            } catch (e) {
-              patchJob(job.id, { status: 'error', error: e instanceof Error ? e.message : 'Tamil version failed' })
-            }
-          }
-        })()
-        return
-      }
       js.forEach((job, i) => {
         const from = sources[i]
-        if (!from.post || !(from.base || from.image)) return patchJob(job.id, { status: 'error', error: 'Nothing to translate yet.' })
-        api<{ post: PostContent }>('/api/translate', { post: from.post, language: 'Tamil' })
-          .then(({ post }) => {
-            patchJob(job.id, { status: 'designing', post })
-            return designLimit.current(() =>
-              api<{ image: string; base?: string }>('/api/refine', { image: from.base || from.image, instruction: tamilInstruction(post), post, format: from.format, quality: k.quality })
-            )
-          })
-          .then((r) => patchJob(job.id, { status: 'done', image: r.image, base: r.base, finished: Date.now() }))
+        if (!from.post) return patchJob(job.id, { status: 'error', error: 'Nothing to translate yet.' })
+        const spec = from.design ?? postToDesign(from.post, { slide: from.slide, total: from.slides, variation: from.variation })
+        const ready = spec.ta && (from.lang === 'ta' || spec.ta.headline !== spec.en.headline)
+        const words = ready ? Promise.resolve({ fields: spec.ta! }) : api<{ fields: DesignFields }>('/api/design-text', { mode: 'tamil', fields: spec.en })
+        words
+          .then(({ fields }) => design(job, { ...from.post!, language: 'Tamil', caption: fields.caption || from.post!.caption }, undefined, { ...spec, ta: fields }))
           .catch((e) => patchJob(job.id, { status: 'error', error: e instanceof Error ? e.message : 'Tamil version failed' }))
       })
     },
@@ -660,6 +656,7 @@ export function DeskProvider({ children, initialTab = 'wire', mode = 'news' }: {
       createPosts,
       refine,
       redesign,
+      saveDesign,
       removeJob,
       makeTamil,
       chatgptPrompt,
@@ -674,7 +671,7 @@ export function DeskProvider({ children, initialTab = 'wire', mode = 'news' }: {
       aiIssue,
       clearAiIssue: () => setAiIssue(null),
     }),
-    [config, kit, setKit, desks, setDesks, ideas, scanning, scanErrors, sample, scannedAt, runWire, findMore, moreLoading, selected, toggleIdea, clearSelection, jobs, createPosts, refine, redesign, removeJob, makeTamil, chatgptPrompt, finishFromUpload, tab, mode, kitOpen, toast, notify, aiIssue]
+    [config, kit, setKit, desks, setDesks, ideas, scanning, scanErrors, sample, scannedAt, runWire, findMore, moreLoading, selected, toggleIdea, clearSelection, jobs, createPosts, refine, redesign, saveDesign, removeJob, makeTamil, chatgptPrompt, finishFromUpload, tab, mode, kitOpen, toast, notify, aiIssue]
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
@@ -703,18 +700,4 @@ export function latestSlides(js: Job[]): Job[] {
   return Array.from(by.entries())
     .sort((a, b) => a[0] - b[0])
     .map((e) => e[1])
-}
-
-function tamilInstruction(p: PostContent): string {
-  const q = (x?: string) => (x ? `"${x.replace(/\n/g, ' / ')}"` : '')
-  const lines = [
-    p.kicker && `label: ${q(p.kicker)}`,
-    p.headline && `headline: ${q(p.headline)}${p.accentWords.length ? ` (emphasise ${p.accentWords.map(q).join(', ')})` : ''}`,
-    p.support && `supporting line: ${q(p.support)}`,
-    p.points.length && `bullets/badges: ${p.points.map(q).join(', ')}`,
-    p.keyStatLabel && `number caption: ${q(p.keyStatLabel)}`,
-    p.takeaway && `note: ${q(p.takeaway)}`,
-    p.cta && `call to action: ${q(p.cta)}`,
-  ].filter(Boolean)
-  return `Translate this design into TAMIL. Replace every piece of English wording with the Tamil text below, in the same place, with the same size, weight, colour and hierarchy, using clean, correct, modern Tamil script (render each Tamil letter accurately). Keep "bosscs.com", "416 605 0101", numbers, amounts and "Swipe →" / page numbers as they are. Keep the photo, people, layout, colours, badges, icons and everything else exactly the same.\nTamil text:\n- ${lines.join('\n- ')}`
 }

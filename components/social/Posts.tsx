@@ -1,11 +1,10 @@
 'use client'
 
-import { ChangeEvent, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CATEGORIES, fileName, FORMATS } from '@/lib/social/brand'
-import { PostContent } from '@/lib/social/post'
 import { Job, latestSlides, useDesk } from './store'
 import { Dots } from './bits'
-import { readFileAsDataURL, shrink } from '@/lib/social/clientImage'
+import DesignEditor from './DesignEditor'
 
 export default function Posts() {
   const { jobs, setTab, mode } = useDesk()
@@ -17,7 +16,6 @@ export default function Posts() {
     return () => clearInterval(t)
   }, [active])
   const [editing, setEditing] = useState<Job | null>(null)
-  const [gpt, setGpt] = useState<Job | null>(null)
   // Carousel slides are shown together as one swipeable card.
   const items = useMemo(() => {
     const out: ({ job: Job } | { deck: string; slides: Job[] })[] = []
@@ -42,7 +40,7 @@ export default function Posts() {
               Your <span className="text-[#4f7a95]">posts</span>
             </h1>
           </div>
-          {jobs.length > 0 && <p className="max-w-sm text-sm text-white/50">Check the words before posting. Something off? Type a fix under the post.</p>}
+          {jobs.length > 0 && <p className="max-w-sm text-sm text-white/50">Check the words before posting. Click Edit design to change anything, or type a change under the post.</p>}
         </div>
 
         {jobs.length === 0 ? (
@@ -63,30 +61,29 @@ export default function Posts() {
           <div className="mt-10 grid gap-x-6 gap-y-10 sm:grid-cols-2 xl:grid-cols-3">
             {items.map((it) =>
               'deck' in it ? (
-                <Carousel key={it.deck} slides={it.slides} onEdit={setEditing} onChatGPT={setGpt} />
+                <Carousel key={it.deck} slides={it.slides} onEdit={setEditing} />
               ) : (
-                <PostCard key={it.job.id} job={it.job} onEdit={() => setEditing(it.job)} onChatGPT={() => setGpt(it.job)} />
+                <PostCard key={it.job.id} job={it.job} onEdit={() => setEditing(it.job)} />
               )
             )}
           </div>
         )}
       </div>
-      {editing && <EditSheet job={editing} onClose={() => setEditing(null)} />}
-      {gpt && <ChatGPTSheet job={gpt} onClose={() => setGpt(null)} />}
+      {editing && editing.post && <DesignEditor job={editing} onClose={() => setEditing(null)} />}
     </div>
   )
 }
 
-function Carousel({ slides, onEdit, onChatGPT }: { slides: Job[]; onEdit: (j: Job) => void; onChatGPT: (j: Job) => void }) {
+function Carousel({ slides, onEdit }: { slides: Job[]; onEdit: (j: Job) => void }) {
   const [i, setI] = useState(0)
   const idx = Math.min(i, slides.length - 1)
   const job = slides[idx]
-  return <PostCard job={job} onEdit={() => onEdit(job)} onChatGPT={() => onChatGPT(job)} deck={{ index: idx, slides, go: setI }} />
+  return <PostCard job={job} onEdit={() => onEdit(job)} deck={{ index: idx, slides, go: setI }} />
 }
 
 type Deck = { index: number; slides: Job[]; go: (i: number) => void }
 
-function PostCard({ job, onEdit, onChatGPT, deck }: { job: Job; onEdit: () => void; onChatGPT: () => void; deck?: Deck }) {
+function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: Deck }) {
   const { refine, removeJob, notify, makeTamil } = useDesk()
   const [text, setText] = useState('')
   const f = FORMATS[job.format]
@@ -157,7 +154,7 @@ function PostCard({ job, onEdit, onChatGPT, deck }: { job: Job; onEdit: () => vo
             <div className="relative">
               <div className="meta text-white/50">{secs}s</div>
               <div className="mt-1 font-display text-[26px] italic leading-tight text-white">
-                {job.status === 'writing' ? 'Writing the copy' : job.status === 'designing' ? (job.origin === 'refine' ? 'Applying your edit' : 'Designing the post') : 'In the queue'} <Dots className="text-white/70" />
+                {job.status === 'writing' ? 'Writing the copy' : job.status === 'designing' ? (job.origin === 'refine' ? 'Applying your change' : 'Designing the post') : 'In the queue'} <Dots className="text-white/70" />
               </div>
               <div className="mt-3 text-sm text-white/50 line-clamp-2">{job.note || job.brief.label}</div>
             </div>
@@ -168,7 +165,7 @@ function PostCard({ job, onEdit, onChatGPT, deck }: { job: Job; onEdit: () => vo
             <div className="font-display text-xl italic">That one didn’t print.</div>
             <div className="text-sm text-white/60">{job.error}</div>
             <div className="flex flex-wrap justify-center gap-2">
-              {job.post && <button onClick={onChatGPT} className="btn bg-paper px-4 py-1.5 text-xs text-ink">Make it in ChatGPT</button>}
+              {job.post && <button onClick={onEdit} className="btn bg-paper px-4 py-1.5 text-xs text-ink">Open in the editor</button>}
               <button onClick={() => removeJob(job.id)} className="btn-ghost-night px-4 py-1.5 text-xs">Dismiss</button>
             </div>
           </div>
@@ -208,7 +205,7 @@ function PostCard({ job, onEdit, onChatGPT, deck }: { job: Job; onEdit: () => vo
             }}
             className="mt-3 flex items-center gap-2 rounded-full border border-white/15 bg-white/5 py-1 pl-4 pr-1 focus-within:border-white/40"
           >
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Change something — e.g. make the headline bigger" className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-white/35" />
+            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask for a change, e.g. shorter headline, use the family photo" className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-white/35" />
             <button type="submit" disabled={!text.trim()} className="btn bg-white/10 px-3.5 py-1.5 text-xs text-white hover:bg-white/20">Fix</button>
           </form>
           <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-white/55">
@@ -218,8 +215,7 @@ function PostCard({ job, onEdit, onChatGPT, deck }: { job: Job; onEdit: () => vo
               </button>
             )}
             <button onClick={copyCaption} className="hover:text-white">Copy caption</button>
-            <button onClick={onChatGPT} className="hover:text-white">Make in ChatGPT</button>
-            <button onClick={onEdit} className="hover:text-white">Edit text</button>
+            <button onClick={onEdit} className="rounded-full bg-white/10 px-2.5 py-0.5 font-semibold text-white hover:bg-white/20">Edit design</button>
             {job.brief.sources?.slice(0, 2).map((s) => (
               <a key={s.url} href={s.url} target="_blank" rel="noreferrer" className="hover:text-white">↗ {s.title}</a>
             ))}
@@ -228,157 +224,5 @@ function PostCard({ job, onEdit, onChatGPT, deck }: { job: Job; onEdit: () => vo
         </>
       )}
     </article>
-  )
-}
-
-function EditSheet({ job, onClose }: { job: Job; onClose: () => void }) {
-  const { redesign } = useDesk()
-  const [p, setP] = useState<PostContent | undefined>(job.post)
-  if (!p) return null
-  const set = <K extends keyof PostContent>(k: K, v: PostContent[K]) => setP((x) => (x ? { ...x, [k]: v } : x))
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end text-ink">
-      <button aria-label="Close" onClick={onClose} className="absolute inset-0 bg-black/50" />
-      <aside className="relative h-full w-full max-w-[460px] animate-rise overflow-y-auto bg-paper px-6 pb-10 pt-6">
-        <div className="flex items-start justify-between">
-          <div>
-            <div className="meta text-muted">Edit the words</div>
-            <h2 className="font-display text-[24px] font-[600] leading-tight">Text on the post</h2>
-          </div>
-          <button onClick={onClose} className="btn-line h-9 w-9 p-0" aria-label="Close">✕</button>
-        </div>
-        <div className="my-5 rule-double" />
-        <label className="label">Headline (one line per row)</label>
-        <textarea value={p.headline} onChange={(e) => set('headline', e.target.value.toUpperCase())} rows={3} className="input font-display text-xl font-[650] uppercase leading-tight" />
-        <label className="label mt-4">Small label</label>
-        <input value={p.kicker} onChange={(e) => set('kicker', e.target.value.toUpperCase())} className="input" />
-        <label className="label mt-4">Supporting line</label>
-        <textarea value={p.support} onChange={(e) => set('support', e.target.value)} rows={2} className="input" />
-        {p.news && (
-          <>
-            <label className="label mt-4">Big number (optional)</label>
-            <div className="flex gap-2">
-              <input value={p.keyStat ?? ''} onChange={(e) => set('keyStat', e.target.value || undefined)} className="input w-32" placeholder="$1,500" />
-              <input value={p.keyStatLabel ?? ''} onChange={(e) => set('keyStatLabel', e.target.value || undefined)} className="input flex-1" placeholder="What the number means" />
-            </div>
-          </>
-        )}
-        <label className="label mt-4">{p.news ? 'Key facts' : 'Bullet points (optional)'}</label>
-        {(p.news ? [0, 1, 2, 3, 4] : [0, 1, 2]).map((i) => (
-          <input
-            key={i}
-            value={p.points[i] ?? ''}
-            onChange={(e) => {
-              const pts = [0, 1, 2, 3, 4].map((j) => p.points[j] ?? '')
-              pts[i] = e.target.value
-              set('points', pts.filter(Boolean))
-            }}
-            className="input mb-2"
-            placeholder={`Point ${i + 1}`}
-          />
-        ))}
-        {p.news && (
-          <>
-            <label className="label mt-2">What to do</label>
-            <textarea value={p.takeaway ?? ''} onChange={(e) => set('takeaway', e.target.value || undefined)} rows={2} className="input" />
-          </>
-        )}
-        <label className="label mt-2">{p.news ? 'Bottom line' : 'Button text'}</label>
-        <input value={p.cta} onChange={(e) => set('cta', e.target.value)} className="input" />
-        <label className="label mt-4">Caption</label>
-        <textarea value={p.caption} onChange={(e) => set('caption', e.target.value)} rows={4} className="input text-sm" />
-        <button
-          onClick={() => {
-            redesign(job, p)
-            onClose()
-          }}
-          className="btn-ink mt-6 w-full py-3.5"
-        >
-          Redesign with this text →
-        </button>
-      </aside>
-    </div>
-  )
-}
-
-function ChatGPTSheet({ job, onClose }: { job: Job; onClose: () => void }) {
-  const { chatgptPrompt, finishFromUpload } = useDesk()
-  const [prompt, setPrompt] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
-  const f = FORMATS[job.format]
-
-  useEffect(() => {
-    chatgptPrompt(job).then(setPrompt).catch((e) => setErr(e instanceof Error ? e.message : 'Couldn’t prepare the prompt'))
-  }, [job, chatgptPrompt])
-
-  async function copy() {
-    if (!prompt) return
-    try {
-      await navigator.clipboard.writeText(prompt)
-      setCopied(true)
-    } catch {
-      setErr('Your browser blocked copying — select the text below and copy it.')
-    }
-  }
-  async function onFile(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    setBusy(true)
-    setErr(null)
-    try {
-      await finishFromUpload(job, await shrink(await readFileAsDataURL(file), 2200))
-      onClose()
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Upload failed')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const Step = ({ n, title, children }: { n: string; title: string; children: React.ReactNode }) => (
-    <div className="border-t border-rule pt-4">
-      <div className="flex items-baseline gap-3">
-        <span className="meta text-muted">{n}</span>
-        <h3 className="font-display text-[22px] font-[650] leading-tight">{title}</h3>
-      </div>
-      <div className="mt-3">{children}</div>
-    </div>
-  )
-
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end text-ink">
-      <button aria-label="Close" onClick={onClose} className="absolute inset-0 bg-black/50" />
-      <aside className="relative h-full w-full max-w-[480px] animate-rise overflow-y-auto bg-paper px-6 pb-10 pt-6">
-        <div className="flex items-start justify-between">
-          <div>
-            <div className="meta text-muted">Free with your ChatGPT plan</div>
-            <h2 className="font-display text-[24px] font-[600] leading-tight">Make it in ChatGPT</h2>
-          </div>
-          <button onClick={onClose} className="btn-line h-9 w-9 p-0" aria-label="Close">✕</button>
-        </div>
-        <div className="my-5 rule-double" />
-        <div className="space-y-6">
-          <Step n="01" title="Copy the design prompt">
-            <button onClick={copy} disabled={!prompt} className="btn-ink w-full py-3">{prompt ? (copied ? 'Copied ✓' : 'Copy prompt') : 'Preparing…'}</button>
-            {prompt && <textarea readOnly value={prompt} rows={4} className="input mt-2 text-xs text-muted" onFocus={(e) => e.currentTarget.select()} />}
-          </Step>
-          <Step n="02" title="Paste it into ChatGPT">
-            <a href="https://chatgpt.com/" target="_blank" rel="noreferrer" className="btn-line w-full py-3">Open ChatGPT ↗</a>
-            <p className="mt-2 text-sm text-ink2">Paste, send, then download the image it makes.</p>
-          </Step>
-          <Step n="03" title="Drop the image here">
-            <label className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-rule bg-card px-4 py-8 text-center transition hover:border-ink ${busy ? 'opacity-60' : ''}`}>
-              <span className="font-display text-lg">{busy ? 'Adding your logo…' : 'Choose the downloaded image'}</span>
-              <span className="mt-1 text-xs text-muted">We size it to {f.w}×{f.h} and add the BOSS logo.</span>
-              <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={onFile} disabled={busy} />
-            </label>
-          </Step>
-          {err && <div className="rounded-xl bg-live/10 px-3 py-2 text-sm text-ink">{err}</div>}
-        </div>
-      </aside>
-    </div>
   )
 }

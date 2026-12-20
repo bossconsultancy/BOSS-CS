@@ -1,10 +1,9 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { CATEGORIES, CATEGORY_LIST, CategoryId, FORMATS, STYLE_LIST } from '@/lib/social/brand'
+import { CATEGORIES, CATEGORY_LIST, CategoryId, FORMATS } from '@/lib/social/brand'
 import { classifyTopic } from '@/lib/social/classify'
 import { useDesk } from './store'
-import { StyleThumb } from './bits'
 
 const PROMPTS = [
   'Super visa for parents and grandparents — we help with the application',
@@ -170,15 +169,8 @@ export default function IdeaDesk() {
 
       <div className="mt-12 grid gap-8 sm:grid-cols-[1fr_auto]">
         <div>
-          <span className="label">Style</span>
-          <div className="grid grid-cols-3 gap-2">
-            {STYLE_LIST.map((s) => (
-              <button key={s.id} onClick={() => setKit({ style: s.id })} className={`rounded-xl border bg-card p-1.5 text-left transition ${kit.style === s.id ? 'border-ink ring-2 ring-ink' : 'border-rule hover:border-ink'}`}>
-                <StyleThumb id={s.id} />
-                <div className="mt-1.5 px-0.5 text-[12px] font-semibold leading-tight">{s.name}</div>
-              </button>
-            ))}
-          </div>
+          <span className="label">Design</span>
+          <p className="max-w-md text-[14px] leading-relaxed text-ink2">Posts are designed in the BOSS style in your browser, with the department colour, a real photo, glass chips and the phone and website. It’s free to make as many as you like, and you can edit every word, the layout and the photo afterwards.</p>
         </div>
         <div>
           <span className="label">Size</span>
