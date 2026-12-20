@@ -6,6 +6,9 @@ import type { NextRequest } from "next/server";
 export function proxy(request: NextRequest) {
   const password = process.env.APP_PASSWORD;
   if (!password) return NextResponse.next();
+  // The scheduler's timer and the YouTube/TikTok sign-in return trip check their own secrets.
+  const path = request.nextUrl.pathname;
+  if (path === "/api/schedule/run" || path.startsWith("/api/schedule/callback/")) return NextResponse.next();
 
   const header = request.headers.get("authorization") || "";
   if (header.startsWith("Basic ")) {

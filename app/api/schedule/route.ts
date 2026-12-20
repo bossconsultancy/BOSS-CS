@@ -1,0 +1,163 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { randomBytes } from 'crypto'
+import { requireKey } from '@/lib/schedule/auth'
+import { blobReady, deleteMedia, loadQueue, ScheduleError, updateQueue } from '@/lib/schedule/store'
+import { instagramStatus } from '@/lib/schedule/instagram'
+import { youtubeStatus } from '@/lib/schedule/youtube'
+import { tiktokStatus } from '@/lib/schedule/tiktok'
+import type { MediaFile, Platform, ScheduleItem, ScheduleState, Target } from '@/lib/schedule/types'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+export const maxDuration = 30
+
+const fail = (e: unknown) =>
+  NextResponse.json({ error: e instanceof Error ? e.message : 'Something went wrong' }, { status: e instanceof ScheduleError ? e.status : 500 })
+
+function notReady() {
+  return NextResponse.json({ error: 'Storage isn’t set up (Vercel Blob).', setup: true }, { status: 503 })
+}
+
+/** Everything on the calendar, plus which accounts are connected. */
+export async function GET(req: NextRequest) {
+  const denied = requireKey(req)
+  if (denied) return denied
+  if (!blobReady()) return notReady()
+  try {
+    const [{ items }, instagram, youtube, tiktok] = await Promise.all([loadQueue(), instagramStatus(), youtubeStatus(), tiktokStatus()])
+    const state: ScheduleState = { items: items.sort((a, b) => a.when - b.when), accounts: { instagram, youtube, tiktok } }
+    return NextResponse.json(state)
+  } catch (e) {
+    return fail(e)
+  }
+}
+
+interface CreateBody {
+  title?: string
+  when?: number
+  caption?: string
+  media?: MediaFile[]
+  thumb?: string
+  targets?: { instagram?: { as?: Target['as'] }; youtube?: { title?: string; privacy?: Target['privacy'] }; tiktok?: object; phone?: object }
+}
+
+function cleanMedia(list: unknown): MediaFile[] {
+  if (!Array.isArray(list)) return []
+  return list
+    .filter((m): m is MediaFile => Boolean(m && typeof m.path === 'string' && m.path.startsWith('schedule/media/') && (m.type === 'image' || m.type === 'video')))
+    .slice(0, 10)
+    .map((m) => ({ path: m.path, type: m.type, bytes: typeof m.bytes === 'number' ? m.bytes : undefined }))
+}
+
+export async function POST(req: NextRequest) {
+  const denied = requireKey(req)
+  if (denied) return denied
+  if (!blobReady()) return notReady()
+  const body = (await req.json().catch(() => ({}))) as { action?: string; id?: string; platform?: Platform } & CreateBody
+  try {
+    switch (body.action) {
+      case 'create': {
+        const media = cleanMedia(body.media)
+        if (!media.length) throw new ScheduleError('Add a photo or video first.', 400)
+        const when = Number(body.when)
+        if (!Number.isFinite(when) || when < Date.now() - 5 * 60_000) throw new ScheduleError('Pick a time in the future.', 400)
+        const hasVideo = media.some((m) => m.type === 'video')
+        const t = body.targets || {}
+        const targets: ScheduleItem['targets'] = {}
+        if (t.instagram) targets.instagram = { state: 'waiting', as: t.instagram.as === 'story' ? 'story' : media.length === 1 && hasVideo ? 'reel' : 'post' }
+        if (t.youtube) {
+          if (!hasVideo) throw new ScheduleError('YouTube Shorts needs a video.', 400)
+          targets.youtube = { state: 'waiting', title: (t.youtube.title || body.title || '').slice(0, 100), privacy: t.youtube.privacy === 'unlisted' ? 'unlisted' : 'public' }
+        }
+        if (t.tiktok) {
+          if (!hasVideo) throw new ScheduleError('TikTok needs a video.', 400)
+          targets.tiktok = { state: 'waiting' }
+        }
+        if (t.phone) targets.phone = { state: 'waiting' }
+        if (!Object.keys(targets).length) throw new ScheduleError('Choose where to post.', 400)
+        const item: ScheduleItem = {
+          id: randomBytes(8).toString('hex'),
+          created: Date.now(),
+          updated: Date.now(),
+          title: (body.title || 'Untitled post').slice(0, 120),
+          when,
+          caption: (body.caption || '').slice(0, 5000),
+          media,
+          thumb: typeof body.thumb === 'string' && body.thumb.startsWith('data:image/') && body.thumb.length < 80_000 ? body.thumb : undefined,
+          targets,
+        }
+        // Tidy up: posts that finished more than 45 days ago leave the calendar (and storage).
+        const old = await updateQueue((list) => {
+          const cutoff = Date.now() - 45 * 24 * 3600_000
+          const gone = list.filter((x) => x.when < cutoff && Object.values(x.targets).every((t) => t && t.state !== 'waiting' && t.state !== 'working'))
+          for (const g of gone) list.splice(list.indexOf(g), 1)
+          list.push(item)
+          return gone
+        })
+        for (const g of old) await deleteMedia(g.media.map((m) => m.path))
+        return NextResponse.json({ item })
+      }
+
+      case 'update': {
+        const item = await updateQueue((list) => {
+          const it = list.find((x) => x.id === body.id)
+          if (!it) throw new ScheduleError('That post is no longer on the calendar.', 404)
+          const started = Object.entries(it.targets).some(([p, t]) => p !== 'phone' && t && t.state !== 'waiting')
+          if (started && (body.when !== undefined || body.caption !== undefined)) throw new ScheduleError('This post has already started going out, so it can’t be changed.', 409)
+          if (body.when !== undefined) {
+            const w = Number(body.when)
+            if (!Number.isFinite(w)) throw new ScheduleError('That time doesn’t look right.', 400)
+            it.when = w
+          }
+          if (body.caption !== undefined) it.caption = String(body.caption).slice(0, 5000)
+          if (body.title !== undefined) it.title = String(body.title).slice(0, 120)
+          it.updated = Date.now()
+          return it
+        })
+        return NextResponse.json({ item })
+      }
+
+      case 'retry': {
+        const p = body.platform
+        const item = await updateQueue((list) => {
+          const it = list.find((x) => x.id === body.id)
+          const t = p ? it?.targets[p] : undefined
+          if (!it || !t) throw new ScheduleError('Nothing to retry.', 404)
+          it.targets[p!] = { state: 'waiting', as: t.as, title: t.title, privacy: t.privacy }
+          if (it.when < Date.now()) it.when = Date.now()
+          it.updated = Date.now()
+          return it
+        })
+        return NextResponse.json({ item })
+      }
+
+      case 'phoneDone': {
+        const item = await updateQueue((list) => {
+          const it = list.find((x) => x.id === body.id)
+          if (!it?.targets.phone) throw new ScheduleError('Not found.', 404)
+          it.targets.phone.state = it.targets.phone.state === 'done' ? 'waiting' : 'done'
+          it.targets.phone.at = Date.now()
+          it.updated = Date.now()
+          return it
+        })
+        return NextResponse.json({ item })
+      }
+
+      case 'delete': {
+        const removed = await updateQueue((list) => {
+          const i = list.findIndex((x) => x.id === body.id)
+          if (i < 0) return null
+          const [it] = list.splice(i, 1)
+          return it
+        })
+        if (removed) await deleteMedia(removed.media.map((m) => m.path))
+        return NextResponse.json({ ok: true })
+      }
+
+      default:
+        throw new ScheduleError('Unknown action.', 400)
+    }
+  } catch (e) {
+    return fail(e)
+  }
+}

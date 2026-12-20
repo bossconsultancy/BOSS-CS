@@ -5,6 +5,8 @@ import { CATEGORIES, fileName, FORMATS } from '@/lib/social/brand'
 import { Job, latestSlides, useDesk } from './store'
 import { Dots } from './bits'
 import DesignEditor from './DesignEditor'
+import ScheduleSheet, { type SheetStart } from '../schedule/ScheduleSheet'
+import { dataUrlToFile } from '../schedule/client'
 
 export default function Posts() {
   const { jobs, setTab, mode } = useDesk()
@@ -86,6 +88,7 @@ type Deck = { index: number; slides: Job[]; go: (i: number) => void }
 function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: Deck }) {
   const { refine, removeJob, notify, makeTamil } = useDesk()
   const [text, setText] = useState('')
+  const [sched, setSched] = useState<SheetStart | null>(null)
   const f = FORMATS[job.format]
   const cat = job.post ? CATEGORIES[job.post.category] : job.brief.category !== 'auto' ? CATEGORIES[job.brief.category] : null
   const secs = Math.floor(((job.finished ?? Date.now()) - job.started) / 1000)
@@ -104,6 +107,22 @@ function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: 
   }
   const ready = deck ? deck.slides.every((j) => j.status === 'done') : job.status === 'done'
   const tamil = job.post?.language === 'Tamil'
+  async function openSchedule() {
+    if (!job.post) return
+    const list = deck ? deck.slides : [job]
+    try {
+      const files = await Promise.all(list.filter((j) => j.image).map((j, n) => dataUrlToFile(j.image!, `slide_${n + 1}.jpg`)))
+      const first = deck ? deck.slides[0].post : job.post
+      setSched({
+        files,
+        title: (first?.headline || job.brief.label).replace(/\n/g, ' ').replace(/[{}\[\]]/g, ''),
+        caption: `${job.post.caption}\n\n${job.post.hashtags.map((h) => `#${h}`).join(' ')}`.trim(),
+        story: job.format === 'story',
+      })
+    } catch {
+      notify('Couldn’t prepare the images')
+    }
+  }
   async function copyCaption() {
     if (!job.post) return
     try {
@@ -214,6 +233,9 @@ function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: 
                 {deck ? 'Make carousel in Tamil' : 'Make it in Tamil'}
               </button>
             )}
+            {(deck ? ready : true) && (
+              <button onClick={openSchedule} className="rounded-full bg-[#4f7a95] px-2.5 py-0.5 font-semibold text-white hover:bg-[#5e8cab]">Schedule</button>
+            )}
             <button onClick={copyCaption} className="hover:text-white">Copy caption</button>
             <button onClick={onEdit} className="rounded-full bg-white/10 px-2.5 py-0.5 font-semibold text-white hover:bg-white/20">Edit design</button>
             {job.brief.sources?.slice(0, 2).map((s) => (
@@ -223,6 +245,7 @@ function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: 
           </div>
         </>
       )}
+      {sched && <ScheduleSheet start={sched} onClose={() => setSched(null)} onDone={() => notify('Scheduled — see it in the Scheduler')} />}
     </article>
   )
 }

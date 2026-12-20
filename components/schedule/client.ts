@@ -1,0 +1,181 @@
+'use client'
+
+import { upload } from '@vercel/blob/client'
+import type { MediaFile, Platform, ScheduleItem, ScheduleState, Target } from '@/lib/schedule/types'
+
+const KEY = 'boss.schedule.key'
+
+export const getKey = () => {
+  try {
+    return localStorage.getItem(KEY) || ''
+  } catch {
+    return ''
+  }
+}
+export const setKey = (k: string) => {
+  try {
+    if (k) localStorage.setItem(KEY, k)
+    else localStorage.removeItem(KEY)
+  } catch {
+    // private mode
+  }
+}
+
+export class ApiError extends Error {
+  needKey: boolean
+  setup: boolean
+  constructor(message: string, needKey = false, setup = false) {
+    super(message)
+    this.needKey = needKey
+    this.setup = setup
+  }
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', 'x-schedule-key': getKey(), ...(init?.headers || {}) },
+    cache: 'no-store',
+  })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new ApiError(json.error || `Error ${res.status}`, Boolean(json.needKey), Boolean(json.setup))
+  return json as T
+}
+
+export const loadSchedule = () => call<ScheduleState>('/api/schedule')
+export const runNow = () => call<{ worked: { id: string; platform: string; result: string }[] }>('/api/schedule/run', { method: 'POST' })
+export const action = <T = { item: ScheduleItem }>(body: Record<string, unknown>) => call<T>('/api/schedule', { method: 'POST', body: JSON.stringify(body) })
+export const mediaUrl = (path: string) => call<{ url: string }>(`/api/schedule/media?path=${encodeURIComponent(path)}`).then((r) => r.url)
+
+export function newId() {
+  const a = new Uint8Array(8)
+  crypto.getRandomValues(a)
+  return Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** A data: URL (like a finished post) as a File. */
+export async function dataUrlToFile(url: string, name: string): Promise<File> {
+  const blob = await (await fetch(url)).blob()
+  return new File([blob], name, { type: blob.type || 'image/jpeg' })
+}
+
+/** Instagram only takes JPG photos: PNGs are redrawn as JPG (on a white background). */
+async function asJpeg(file: File): Promise<File> {
+  if (file.type === 'image/jpeg') return file
+  const bmp = await createImageBitmap(file)
+  const c = document.createElement('canvas')
+  c.width = bmp.width
+  c.height = bmp.height
+  const g = c.getContext('2d')!
+  g.fillStyle = '#fff'
+  g.fillRect(0, 0, c.width, c.height)
+  g.drawImage(bmp, 0, 0)
+  const blob: Blob = await new Promise((r) => c.toBlob((b) => r(b!), 'image/jpeg', 0.93))
+  return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' })
+}
+
+/** A small preview picture for the calendar (from a photo, or the first second of a video). */
+export async function makeThumb(file: File): Promise<string | undefined> {
+  try {
+    let src: CanvasImageSource
+    let w: number
+    let h: number
+    if (file.type.startsWith('video/')) {
+      const v = document.createElement('video')
+      v.muted = true
+      v.playsInline = true
+      v.preload = 'auto'
+      v.src = URL.createObjectURL(file)
+      await new Promise<void>((ok, bad) => {
+        v.onloadeddata = () => ok()
+        v.onerror = () => bad(new Error('video'))
+      })
+      v.currentTime = Math.min(1, (v.duration || 2) / 2)
+      await new Promise<void>((ok) => (v.onseeked = () => ok()))
+      src = v
+      w = v.videoWidth
+      h = v.videoHeight
+    } else {
+      const bmp = await createImageBitmap(file)
+      src = bmp
+      w = bmp.width
+      h = bmp.height
+    }
+    const scale = 260 / Math.max(w, h)
+    const c = document.createElement('canvas')
+    c.width = Math.round(w * scale)
+    c.height = Math.round(h * scale)
+    c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height)
+    return c.toDataURL('image/jpeg', 0.7)
+  } catch {
+    return undefined
+  }
+}
+
+/** Upload files straight from the browser to private storage. */
+export async function uploadMedia(id: string, files: File[], onProgress?: (pct: number) => void): Promise<MediaFile[]> {
+  const total = files.reduce((s, f) => s + f.size, 0) || 1
+  let done = 0
+  const out: MediaFile[] = []
+  for (let i = 0; i < files.length; i++) {
+    const raw = files[i]
+    const isVideo = raw.type.startsWith('video/')
+    const f = isVideo ? raw : await asJpeg(raw)
+    const ext = isVideo ? (f.type === 'video/quicktime' ? 'mov' : 'mp4') : 'jpg'
+    const pathname = `schedule/media/${id}/${String(i + 1).padStart(2, '0')}.${ext}`
+    const before = done
+    await upload(pathname, f, {
+      access: 'private',
+      handleUploadUrl: '/api/schedule/upload',
+      clientPayload: getKey(),
+      contentType: f.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
+      multipart: f.size > 20 * 1024 * 1024,
+      onUploadProgress: (e) => onProgress?.(Math.round(((before + e.loaded) / total) * 100)),
+    })
+    done += f.size
+    onProgress?.(Math.round((done / total) * 100))
+    out.push({ path: pathname, type: isVideo ? 'video' : 'image', bytes: f.size })
+  }
+  return out
+}
+
+/** Save files to the phone: the share sheet ("Save image / Save video") where it exists, else open them. */
+export async function saveToDevice(paths: { path: string; type: string }[], baseName: string) {
+  const urls = await Promise.all(paths.map((p) => mediaUrl(p.path)))
+  try {
+    const files = await Promise.all(
+      urls.map(async (u, i) => {
+        const b = await (await fetch(u)).blob()
+        const ext = paths[i].type === 'video' ? 'mp4' : 'jpg'
+        return new File([b], `${baseName}_${i + 1}.${ext}`, { type: b.type || (ext === 'mp4' ? 'video/mp4' : 'image/jpeg') })
+      })
+    )
+    if (navigator.canShare?.({ files })) {
+      await navigator.share({ files })
+      return
+    }
+    for (const f of files) {
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(f)
+      a.download = f.name
+      a.click()
+      await new Promise((r) => setTimeout(r, 300))
+    }
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') return
+    for (const u of urls) window.open(u, '_blank')
+  }
+}
+
+export function targetLabel(p: Platform, t: Target, when: number): { text: string; tone: 'wait' | 'busy' | 'ok' | 'bad' } {
+  const past = when <= Date.now()
+  if (t.state === 'failed') return { text: 'Failed', tone: 'bad' }
+  if (t.state === 'done') return { text: p === 'phone' ? 'Posted from phone' : 'Posted', tone: 'ok' }
+  if (t.state === 'sent') {
+    if (p === 'youtube') return past ? { text: 'Published', tone: 'ok' } : { text: 'Uploaded · YouTube publishes it on time', tone: 'ok' }
+    return { text: 'Draft sent to TikTok inbox · finish it in the app', tone: 'ok' }
+  }
+  if (t.state === 'working') return { text: 'Posting now…', tone: 'busy' }
+  if (p === 'phone') return past ? { text: 'Ready to post from phone', tone: 'busy' } : { text: 'Will be ready on your phone', tone: 'wait' }
+  return { text: past ? 'Due, waiting for the timer' : 'Scheduled', tone: 'wait' }
+}
