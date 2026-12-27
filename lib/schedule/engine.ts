@@ -68,6 +68,14 @@ async function tidy(items: ScheduleItem[], now: number) {
   await deleteMedia(gone)
 }
 
+/** Saves how far a post has got: for the progress bar, and so another run can carry on from here. */
+async function saveProgress(job: Job, target: Target) {
+  await updateQueue((list) => {
+    const t = list.find((x) => x.id === job.id)?.targets[job.platform]
+    if (t) Object.assign(t, target, { lockUntil: Date.now() + LOCK_MS })
+  }).catch(() => {}) // only progress: the final save still follows
+}
+
 export async function runDue(budgetMs = 200_000): Promise<{ checked: number; worked: { id: string; platform: string; result: string }[] }> {
   const started = Date.now()
   const { items } = await loadQueue()
@@ -113,6 +121,7 @@ export async function runDue(budgetMs = 200_000): Promise<{ checked: number; wor
           await step(item, target)
           if (posted(target)) break
           if (JSON.stringify(target) === before) await sleep(5000) // still processing
+          else await saveProgress(job, target)
         }
       } else if (job.platform === 'youtube') await stepYoutube(item, target)
       else await stepTiktok(item, target)

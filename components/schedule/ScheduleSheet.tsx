@@ -58,6 +58,7 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const pct = busy?.startsWith('Uploading') ? Number(busy.match(/\d+/)?.[0] || 0) : 100
   const [lang, setLang] = useState<CaptionLang>('en')
   const [writing, setWriting] = useState(false)
   const [options, setOptions] = useState<PostOptions>({})
@@ -344,10 +345,22 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
 
         {error && <div className="mt-4 rounded-xl bg-live/10 px-4 py-3 text-[14px] text-live">{error}</div>}
 
+        {busy && (
+          <div className="mt-5" role="status">
+            <div className="flex justify-between text-[13.5px] font-semibold">
+              <span>{busy.startsWith('Uploading') ? 'Uploading. Keep this open.' : busy}</span>
+              <span>{pct}%</span>
+            </div>
+            <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-rule">
+              <div className="h-full rounded-full bg-ink transition-[width] duration-300" style={{ width: `${pct}%` }} />
+            </div>
+          </div>
+        )}
+
         <div className="mt-6 flex items-center justify-end gap-2">
           <button onClick={() => submit(true)} disabled={Boolean(busy)} className="btn-line">Save as draft</button>
           <button onClick={() => submit()} disabled={Boolean(busy)} className="btn-ink min-w-[160px]">
-            {busy || (now ? 'Post now' : 'Schedule')}
+            {busy ? 'Please wait…' : now ? 'Post now' : 'Schedule'}
           </button>
         </div>
       </div>

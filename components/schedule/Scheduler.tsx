@@ -6,6 +6,7 @@ import { PLATFORM_NAME } from '@/lib/schedule/types'
 import { action, ApiError, getKey, loadSchedule, runNow, saveToDevice, setKey, targetLabel } from './client'
 import ScheduleSheet from './ScheduleSheet'
 import MonthView from './MonthView'
+import Progress from './Progress'
 
 const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -48,9 +49,12 @@ export default function Scheduler() {
     setTimeout(() => setToast(null), 2600)
   }
 
+  const latest = useRef<ScheduleItem[]>([])
   const refresh = useCallback(async () => {
     try {
-      setState(await loadSchedule())
+      const next = await loadSchedule()
+      latest.current = next.items
+      setState(next)
       setError(null)
       setNeedKey(false)
     } catch (e) {
@@ -62,17 +66,25 @@ export default function Scheduler() {
   // While this page is open it also acts as the timer: it posts what's due without waiting for the
   // 15-minute one. It only asks the server when something is due, because every check counts
   // against the free storage limit (10,000 reads a month for the whole site).
-  const latest = useRef<ScheduleItem[]>([])
-  useEffect(() => {
-    latest.current = state?.items || []
-  }, [state])
+  const running = useRef(false)
+  const watched = useRef(new Set<string>())
+  const [hidden, setHidden] = useState(new Set<string>())
   const tick = useCallback(async () => {
     if (!getKey() || !latest.current.some((it) => needsTimer(it, Date.now()))) return
+    if (running.current) return
+    running.current = true
+    // A reel takes minutes: show "Posting now…" as soon as it starts, then keep the screen up to date.
+    const early = setTimeout(refresh, 4000)
+    const often = setInterval(refresh, 8000)
     try {
-      const r = await runNow()
-      if (r.worked.length) await refresh()
+      await runNow()
+      await refresh()
     } catch (e) {
       setError(`Posting didn’t start: ${e instanceof Error ? e.message : 'no answer from the site'}`)
+    } finally {
+      clearTimeout(early)
+      clearInterval(often)
+      running.current = false
     }
   }, [refresh])
 
@@ -81,7 +93,7 @@ export default function Scheduler() {
       setNeedKey(true)
       return
     }
-    refresh()
+    refresh().then(tick)
     // Small screens start on the list; a month grid is too tight there.
     if (window.innerWidth < 760) setView('list')
     const p = new URLSearchParams(window.location.search)
@@ -101,6 +113,7 @@ export default function Scheduler() {
 
   async function checkNow() {
     setChecking(true)
+    const often = setInterval(refresh, 6000)
     try {
       const r = await runNow()
       await refresh()
@@ -108,6 +121,7 @@ export default function Scheduler() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Check failed')
     } finally {
+      clearInterval(often)
       setChecking(false)
     }
   }
@@ -125,6 +139,8 @@ export default function Scheduler() {
   const items = state?.items || []
   const open = items.find((it) => it.id === openId)
   const now = Date.now()
+  // Posts on their way out, and the ones that finished while this page was open.
+  const active = items.filter((it) => (needsTimer(it, now) ? watched.current.add(it.id) && true : watched.current.has(it.id) && !hidden.has(it.id)))
   const ready = items.filter((it) => !it.draft && it.targets.phone && it.targets.phone.state !== 'done' && it.when <= now + 15 * 60_000)
   const upcoming = items.filter((it) => !isPast(it, now))
   const past = items.filter((it) => isPast(it, now)).sort((a, b) => b.when - a.when)
@@ -158,6 +174,38 @@ export default function Scheduler() {
         {error && <div className="mb-5 rounded-xl bg-live/10 px-4 py-3 text-[14px] text-live">{error}</div>}
 
         {state && <Accounts accounts={state.accounts} />}
+
+        {active.map((it) => {
+          const going = needsTimer(it, now)
+          const video = it.hasVideo ?? it.media.some((m) => m.type === 'video')
+          return (
+            <section key={it.id} className="mt-5 rounded-2xl border border-rule bg-white p-4 shadow-[0_10px_28px_rgba(38,57,74,0.08)] sm:p-5">
+              <div className="flex gap-4">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {it.thumb && <img src={it.thumb} alt="" className="h-[84px] w-[63px] shrink-0 rounded-lg object-cover" />}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-3">
+                    <h2 className="truncate font-display text-[17px] font-semibold">
+                      {going ? 'Posting' : Object.values(it.targets).some((t) => t?.state === 'failed') ? 'Needs a look' : 'Posted'}: {it.title}
+                    </h2>
+                    {!going && (
+                      <button onClick={() => setHidden((h) => new Set(h).add(it.id))} aria-label="Hide" className="-mr-1 -mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-paper">
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                  {going && <p className="mb-3 text-[13px] text-muted">Keep this page open. {video ? 'A video can take a few minutes.' : 'This takes about a minute.'}</p>}
+                  <div className={going ? '' : 'mt-3'}>
+                    <Progress item={it} />
+                  </div>
+                  {!going && Object.values(it.targets).some((t) => t?.state === 'failed') && (
+                    <button onClick={() => setOpenId(it.id)} className="btn-line mt-3 px-3.5 py-1.5 text-[13px]">Fix or try again</button>
+                  )}
+                </div>
+              </div>
+            </section>
+          )
+        })}
 
         {ready.length > 0 && (
           <section className="mt-8">
@@ -247,7 +295,10 @@ export default function Scheduler() {
             const now = !it.draft && it.when <= Date.now() + 1000
             await refresh()
             notify(it.draft ? 'Draft saved' : now ? 'Posting now. Keep this page open.' : 'Scheduled')
-            if (now) runNow().then(refresh, () => refresh())
+            if (now) {
+              latest.current = [...latest.current, it]
+              tick()
+            }
           }}
         />}
       {open && (

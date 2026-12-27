@@ -130,9 +130,9 @@ export default function MonthView({ items, onOpen, onNew, onMove }: { items: Sch
                         {it.thumb ? <img src={it.thumb} alt="" draggable={false} className="h-10 w-8 shrink-0 rounded object-cover" /> : <span className="h-10 w-8 shrink-0 rounded bg-paper" />}
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[12px] font-semibold leading-tight">{it.title}</span>
-                          <span className="mt-0.5 flex items-center gap-1 whitespace-nowrap text-[11px] text-muted">
+                          <span className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-muted">
                             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${l.dot}`} />
-                            {timeFmt.format(it.when)}
+                            <span className="truncate">{timeFmt.format(it.when)}</span>
                           </span>
                           <span className="mt-0.5 flex gap-0.5">
                             {(Object.keys(it.targets) as Platform[]).map((p) => (
