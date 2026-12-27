@@ -2,8 +2,18 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { Platform, ScheduleItem, Target } from '@/lib/schedule/types'
+import { Sparkles } from 'lucide-react'
+import type { Platform, PostOptions, ScheduleItem, Target } from '@/lib/schedule/types'
 import { action, ApiError, getKey, makeThumb, newId, setKey, uploadMedia, videoSeconds } from './client'
+import MoreOptions from './MoreOptions'
+import { writeCaption, type CaptionLang } from './write'
+
+const LANG = 'boss.schedule.captionLang'
+const LANGS: [CaptionLang, string][] = [
+  ['en', 'English'],
+  ['ta', 'தமிழ்'],
+  ['both', 'Both'],
+]
 
 export interface SheetStart {
   title?: string
@@ -31,7 +41,7 @@ function defaultTime() {
   return d.getTime()
 }
 
-export default function ScheduleSheet({ start, onClose, onDone }: { start?: SheetStart; onClose: () => void; onDone?: (item: ScheduleItem) => void }) {
+export default function ScheduleSheet({ start, connected, onClose, onDone }: { start?: SheetStart; /** Video places that are signed in; the others aren't offered. */ connected?: { youtube?: boolean; tiktok?: boolean }; onClose: () => void; onDone?: (item: ScheduleItem) => void }) {
   const [files, setFiles] = useState<File[]>(start?.files || [])
   const [title, setTitle] = useState(start?.title || '')
   const [caption, setCaption] = useState(start?.caption || '')
@@ -48,6 +58,68 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const [lang, setLang] = useState<CaptionLang>('en')
+  const [writing, setWriting] = useState(false)
+  const [options, setOptions] = useState<PostOptions>({})
+  const [now, setNow] = useState(false)
+  const alts = useRef(new Map<File, string>())
+  const [undo, setUndo] = useState<{ title: string; caption: string } | null>(null)
+  const run = useRef(0)
+  const typed = useRef({ title, caption })
+  typed.current = { title, caption }
+  const byAi = useRef({ title: '', caption: '' })
+
+  useEffect(() => {
+    try {
+      const l = localStorage.getItem(LANG) as CaptionLang | null
+      if (l && LANGS.some(([v]) => v === l)) setLang(l)
+    } catch {
+      // private mode
+    }
+  }, [])
+
+  /** auto = started by adding a file: it only fills an empty caption, never replaces typed words. */
+  async function write(list: File[], l: CaptionLang, auto = false) {
+    if (!list.length) return setError('Add a photo or a video first.')
+    if (!getKey()) {
+      if (!auto) setError('Type the scheduler password below first.')
+      return
+    }
+    const mine = ++run.current
+    const before = typed.current
+    // Words the team typed steer the caption; words the AI wrote earlier don't.
+    const hint = [before.title !== byAi.current.title && before.title, before.caption !== byAi.current.caption && before.caption].filter(Boolean).join('\n')
+    setError(null)
+    setUndo(null)
+    setWriting(true)
+    try {
+      const r = await writeCaption(list, l, hint)
+      if (mine !== run.current) return
+      if (!list[0].type.startsWith('video/')) list.forEach((f, i) => r.alts[i] && alts.current.set(f, r.alts[i]))
+      const now = typed.current
+      if (now.caption !== before.caption) return // typed meanwhile: keep theirs
+      const aiTitle = byAi.current.title
+      byAi.current = r
+      setUndo(before.caption ? before : null)
+      setCaption(r.caption)
+      if (!now.title || now.title === aiTitle) setTitle(r.title) // a title the team typed stays
+    } catch (e) {
+      if (mine === run.current) setError(e instanceof Error ? e.message : 'Couldn’t write the caption.')
+    } finally {
+      if (mine === run.current) setWriting(false)
+    }
+  }
+
+  function pickLang(l: CaptionLang) {
+    setLang(l)
+    try {
+      localStorage.setItem(LANG, l)
+    } catch {
+      // private mode
+    }
+    // Still the AI's own words (or still being written): write it again in the new language.
+    if (l !== lang && files.length && (writing || (caption && caption === byAi.current.caption))) write(files, l)
+  }
 
   const hasVideo = files.some((f) => f.type.startsWith('video/'))
   const previews = useMemo(() => files.map((f) => ({ url: URL.createObjectURL(f), video: f.type.startsWith('video/') })), [files])
@@ -78,7 +150,10 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
     const picked = Array.from(list).filter((f) => /^(image\/(jpeg|png)|video\/(mp4|quicktime))$/.test(f.type))
     if (!picked.length) return setError('Use JPG or PNG photos, or an MP4 / MOV video.')
     setError(null)
-    setFiles((cur) => (picked.some((f) => f.type.startsWith('video/')) ? picked.slice(0, 1) : [...cur.filter((f) => !f.type.startsWith('video/')), ...picked].slice(0, 10)))
+    const clip = picked.find((f) => f.type.startsWith('video/'))
+    const next = clip ? [clip] : [...files.filter((f) => !f.type.startsWith('video/')), ...picked].slice(0, 10)
+    setFiles(next)
+    if (!typed.current.caption.trim()) write(next, lang, true)
   }
 
   async function submit(draft = false) {
@@ -88,7 +163,7 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
       setKey(key.trim())
     }
     if (!files.length) return setError('Add a photo or a video.')
-    const ms = new Date(when).getTime()
+    const ms = now && !draft ? Date.now() : new Date(when).getTime()
     if (!Number.isFinite(ms) || ms < Date.now() - 60_000) return setError('Pick a time in the future.')
     if (!ig && !yt && !tt && !phone) return setError('Choose at least one place to post.')
     if (ig && igAs === 'story' && files.length > 1) return setError('A story takes one photo or video.')
@@ -97,14 +172,15 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
       setBusy('Uploading 0%')
       const media = await uploadMedia(id, files, (p) => setBusy(`Uploading ${p}%`))
       setBusy('Saving to the calendar')
-      const thumb = await makeThumb(files[0])
+      media.forEach((m, i) => (m.alt = alts.current.get(files[i])))
+      const thumb = await makeThumb(files[0], options.cover ? options.cover / 1000 : undefined)
       const targets: Partial<Record<Platform, object>> = {}
       if (ig) targets.instagram = { as: igAs }
       if (shareFb) targets.facebook = { as: igAs }
       if (yt) targets.youtube = { title: title || caption.split('\n')[0].slice(0, 90), privacy: 'public' }
       if (tt) targets.tiktok = {}
       if (phone) targets.phone = {}
-      const { item } = await action({ action: 'create', title: title || caption.split('\n')[0].slice(0, 80) || 'Untitled post', when: ms, caption, media, thumb, draft, targets })
+      const { item } = await action({ action: 'create', title: title || caption.split('\n')[0].slice(0, 80) || 'Untitled post', when: ms, caption, media, thumb, draft, options, targets })
       onDone?.(item)
       onClose()
     } catch (e) {
@@ -147,8 +223,24 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
           <span className="label">Photos or video</span>
           <div className="flex flex-wrap gap-2">
             {previews.map((p, i) => (
-              <div key={p.url} className="relative h-28 w-[90px] overflow-hidden rounded-lg bg-paper ring-1 ring-rule">
-                {p.video ? <video src={p.url} muted playsInline className="h-full w-full object-cover" /> : /* eslint-disable-next-line @next/next/no-img-element */ <img src={p.url} alt="" className="h-full w-full object-cover" />}
+              <div
+                key={p.url}
+                draggable={previews.length > 1}
+                onDragStart={(e) => e.dataTransfer.setData('text/slide', String(i))}
+                onDragOver={(e) => e.dataTransfer.types.includes('text/slide') && e.preventDefault()}
+                onDrop={(e) => {
+                  if (!e.dataTransfer.types.includes('text/slide')) return
+                  e.preventDefault()
+                  const from = Number(e.dataTransfer.getData('text/slide'))
+                  setFiles((f) => {
+                    const next = [...f]
+                    next.splice(i, 0, ...next.splice(from, 1))
+                    return next
+                  })
+                }}
+                className={`relative h-28 w-[90px] overflow-hidden rounded-lg bg-paper ring-1 ring-rule ${previews.length > 1 ? 'cursor-grab' : ''}`}
+              >
+                {p.video ? <video src={p.url} muted playsInline className="h-full w-full object-cover" /> : /* eslint-disable-next-line @next/next/no-img-element */ <img src={p.url} alt="" draggable={false} className="h-full w-full object-cover" />}
                 <button onClick={() => setFiles((f) => f.filter((_, n) => n !== i))} className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-xs text-white" aria-label="Remove">
                   ✕
                 </button>
@@ -161,7 +253,7 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
             </button>
             <input ref={picker} type="file" accept="image/jpeg,image/png,video/mp4,video/quicktime" multiple className="hidden" onChange={(e) => addFiles(e.target.files)} />
           </div>
-          <p className="mt-2 text-[12.5px] text-muted">Up to 10 photos, or one vertical video.</p>
+          <p className="mt-2 text-[12.5px] text-muted">{files.length > 1 ? 'Drag to change the order.' : 'Up to 10 photos, or one vertical video.'}</p>
         </div>
 
         {/* Words */}
@@ -171,14 +263,47 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
             <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Free resume review for newcomers" maxLength={100} />
           </div>
           <div>
-            <span className="label">Caption</span>
-            <textarea className="input min-h-[120px] leading-relaxed" value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Caption and hashtags" maxLength={2200} />
-            <div className="mt-1 text-right text-[12px] text-muted">{caption.length} / 2200</div>
+            <div className="mb-2 flex flex-wrap items-center gap-1.5">
+              <span className="label !mb-0 mr-auto">Caption</span>
+              {LANGS.map(([v, name]) => (
+                <button key={v} type="button" onClick={() => pickLang(v)} aria-pressed={lang === v} className={`rounded-full px-2.5 py-1 text-[12.5px] font-semibold ${lang === v ? 'bg-paper2 text-ink' : 'text-muted hover:text-ink'}`}>
+                  {name}
+                </button>
+              ))}
+              <button type="button" onClick={() => write(files, lang)} disabled={writing || !files.length || Boolean(busy)} className="ml-1 inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1 text-[12.5px] font-semibold text-white hover:bg-black disabled:opacity-40">
+                <Sparkles size={14} className={writing ? 'animate-pulse' : ''} />
+                {writing ? 'Writing…' : caption ? 'Rewrite' : 'Write'}
+              </button>
+            </div>
+            <textarea aria-busy={writing} className={`input min-h-[190px] leading-relaxed ${writing ? 'animate-pulse' : ''}`} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder={writing ? (hasVideo ? 'Watching and listening…' : 'Looking at your photos…') : 'Add a photo or video and it writes itself'} maxLength={2200} />
+            <div className="mt-1 flex justify-between text-[12px] text-muted">
+              {undo ? (
+                <button
+                  type="button"
+                  className="font-semibold text-ink2 underline"
+                  onClick={() => {
+                    setTitle(undo.title)
+                    setCaption(undo.caption)
+                    setUndo(null)
+                  }}
+                >
+                  Undo rewrite
+                </button>
+              ) : (
+                <span />
+              )}
+              <span>{caption.length} / 2200</span>
+            </div>
           </div>
           <div>
             <span className="label">When</span>
-            <input type="datetime-local" className="input" value={when} onChange={(e) => setWhen(e.target.value)} />
-            <p className="mt-1 text-[12.5px] text-muted">Goes out within about 30 minutes of this time.</p>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setNow((v) => !v)} aria-pressed={now} className={`chip shrink-0 ${now ? 'chip-on' : ''}`}>
+                Post now
+              </button>
+              <input type="datetime-local" className={`input ${now ? 'opacity-40' : ''}`} value={when} onFocus={() => setNow(false)} onChange={(e) => (setNow(false), setWhen(e.target.value))} />
+            </div>
+            <p className="mt-1 text-[12.5px] text-muted">{now ? 'Keep the Scheduler open until it’s posted.' : 'Goes out within about 30 minutes of this time.'}</p>
           </div>
         </div>
 
@@ -202,11 +327,13 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
                 {fbTooLong && <p className="w-full text-[12.5px] text-red-700">Facebook takes {igAs === 'story' ? 'story videos' : 'reels'} up to {fbLimit} seconds. This one is {Math.round(seconds)}.</p>}
               </div>
             )}
-            {hasVideo && <Check on={yt} set={setYt} label="YouTube Shorts" />}
-            {hasVideo && <Check on={tt} set={setTt} label="TikTok" hint="Lands in your TikTok inbox to finish there" />}
+            {hasVideo && connected?.youtube && <Check on={yt} set={setYt} label="YouTube Shorts" />}
+            {hasVideo && connected?.tiktok && <Check on={tt} set={setTt} label="TikTok" hint="Lands in your TikTok inbox to finish there" />}
             <Check on={phone} set={setPhone} label="Post from my phone" hint="Reminds you here, with Save and Copy caption buttons" />
           </div>
         </div>
+
+        {ig && <MoreOptions kind={igAs} file={hasVideo ? files[0] : undefined} seconds={seconds} value={options} onChange={setOptions} />}
 
         {needKey && (
           <div className="mt-5">
@@ -220,7 +347,7 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
         <div className="mt-6 flex items-center justify-end gap-2">
           <button onClick={() => submit(true)} disabled={Boolean(busy)} className="btn-line">Save as draft</button>
           <button onClick={() => submit()} disabled={Boolean(busy)} className="btn-ink min-w-[160px]">
-            {busy || 'Schedule'}
+            {busy || (now ? 'Post now' : 'Schedule')}
           </button>
         </div>
       </div>

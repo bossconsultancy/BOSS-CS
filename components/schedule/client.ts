@@ -75,7 +75,7 @@ async function asJpeg(file: File): Promise<File> {
 }
 
 /** A small preview picture for the calendar (from a photo, or the first second of a video). */
-export async function makeThumb(file: File): Promise<string | undefined> {
+export async function makeThumb(file: File, at?: number): Promise<string | undefined> {
   try {
     let src: CanvasImageSource
     let w: number
@@ -90,7 +90,7 @@ export async function makeThumb(file: File): Promise<string | undefined> {
         v.onloadeddata = () => ok()
         v.onerror = () => bad(new Error('video'))
       })
-      v.currentTime = Math.min(1, (v.duration || 2) / 2)
+      v.currentTime = at ?? Math.min(1, (v.duration || 2) / 2)
       await new Promise<void>((ok) => (v.onseeked = () => ok()))
       src = v
       w = v.videoWidth

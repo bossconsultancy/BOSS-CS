@@ -94,6 +94,18 @@ export async function instagramStatus(): Promise<AccountStatus> {
   }
 }
 
+export const addNote = (t: Target, text: string) => {
+  if (!t.note?.includes(text)) t.note = t.note ? `${t.note} ${text}` : text
+}
+
+/** The Page's own place id, if its address is filled in. Without one the post goes out with no location. */
+async function officeLocation(t: Target): Promise<string | undefined> {
+  const page = await findPage()
+  const p = await graph<{ location?: { latitude?: number } }>(page.id, { fields: 'location' }, 'GET', page.token).catch(() => null)
+  if (p?.location?.latitude) return page.id
+  addNote(t, 'No location: add the office address to the Facebook Page.')
+}
+
 type Container = { status_code?: string; status?: string }
 
 async function containerState(id: string) {
@@ -111,6 +123,15 @@ export async function stepInstagram(item: ScheduleItem, t: Target): Promise<void
   const media = item.media.slice(0, 10)
   if (!media.length) throw new Error('Nothing to post.')
   const caption = item.caption.slice(0, 2200)
+  const o = item.options || {}
+  const ai = o.aiLabel ? { is_ai_generated: true } : {}
+  // Photos need a spot for each tag: a row along the bottom. Videos take names only.
+  const tagged = (video: boolean) => (o.tags?.length ? { user_tags: JSON.stringify(o.tags.map((username, i) => (video ? { username } : { username, x: +((i + 1) / (o.tags!.length + 1)).toFixed(2), y: 0.85 }))) } : {})
+  const shared = async () => ({
+    ...(o.collaborators?.length ? { collaborators: JSON.stringify(o.collaborators) } : {}),
+    ...(o.location ? { location_id: await officeLocation(t) } : {}),
+    ...ai,
+  })
 
   // 1. Create the containers.
   if (!t.containers?.length) {
@@ -118,17 +139,22 @@ export async function stepInstagram(item: ScheduleItem, t: Target): Promise<void
     if (as === 'story') {
       const m = media[0]
       const url = await mediaLink(m.path)
-      ids.push((await graph<{ id: string }>(`${ig}/media`, m.type === 'video' ? { media_type: 'STORIES', video_url: url } : { media_type: 'STORIES', image_url: url }, 'POST')).id)
+      ids.push((await graph<{ id: string }>(`${ig}/media`, { media_type: 'STORIES', ...(m.type === 'video' ? { video_url: url } : { image_url: url }), ...tagged(m.type === 'video'), ...ai }, 'POST')).id)
     } else if (media.length === 1) {
       const m = media[0]
       const url = await mediaLink(m.path)
       ids.push(
-        (await graph<{ id: string }>(`${ig}/media`, m.type === 'video' ? { media_type: 'REELS', video_url: url, caption, share_to_feed: true } : { image_url: url, caption }, 'POST')).id
+        (await graph<{ id: string }>(`${ig}/media`, 
+          m.type === 'video'
+            ? { media_type: 'REELS', video_url: url, caption, share_to_feed: true, ...(o.cover ? { thumb_offset: String(o.cover) } : {}), ...(o.trial ? { trial_params: JSON.stringify({ graduation_strategy: 'SS_PERFORMANCE' }) } : {}), ...tagged(true), ...(await shared()) }
+            : { image_url: url, caption, alt_text: m.alt, ...tagged(false), ...(await shared()) },
+          'POST'
+        )).id
       )
     } else {
-      for (const m of media) {
+      for (const [n, m] of media.entries()) {
         const url = await mediaLink(m.path)
-        ids.push((await graph<{ id: string }>(`${ig}/media`, m.type === 'video' ? { media_type: 'VIDEO', video_url: url, is_carousel_item: true } : { image_url: url, is_carousel_item: true }, 'POST')).id)
+        ids.push((await graph<{ id: string }>(`${ig}/media`, m.type === 'video' ? { media_type: 'VIDEO', video_url: url, is_carousel_item: true } : { image_url: url, is_carousel_item: true, alt_text: m.alt, ...(n === 0 ? tagged(false) : {}) }, 'POST')).id)
       }
     }
     t.containers = ids
@@ -150,7 +176,7 @@ export async function stepInstagram(item: ScheduleItem, t: Target): Promise<void
   let creation = t.containers[0]
   if (t.containers.length > 1) {
     if (!t.carousel) {
-      t.carousel = (await graph<{ id: string }>(`${ig}/media`, { media_type: 'CAROUSEL', children: t.containers.join(','), caption }, 'POST')).id
+      t.carousel = (await graph<{ id: string }>(`${ig}/media`, { media_type: 'CAROUSEL', children: t.containers.join(','), caption, ...(await shared()) }, 'POST')).id
       return
     }
     const s = await containerState(t.carousel)
@@ -169,4 +195,8 @@ export async function stepInstagram(item: ScheduleItem, t: Target): Promise<void
   } catch {
     // the post is up; the link is just a nice extra
   }
+  if (as === 'story') return
+  if (o.firstComment)
+    await graph(`${pub.id}/comments`, { message: o.firstComment }, 'POST').catch((e) => addNote(t, `First comment didn’t work: ${e.message}`))
+  if (o.commentsOff) await graph(pub.id, { comment_enabled: false }, 'POST').catch((e) => addNote(t, `Comments are still on: ${e.message}`))
 }

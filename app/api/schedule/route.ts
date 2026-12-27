@@ -6,7 +6,7 @@ import { instagramStatus } from '@/lib/schedule/instagram'
 import { facebookStatus } from '@/lib/schedule/facebook'
 import { youtubeStatus } from '@/lib/schedule/youtube'
 import { tiktokStatus } from '@/lib/schedule/tiktok'
-import type { MediaFile, Platform, ScheduleItem, ScheduleState, Target } from '@/lib/schedule/types'
+import type { MediaFile, Platform, PostOptions, ScheduleItem, ScheduleState, Target } from '@/lib/schedule/types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -40,6 +40,7 @@ interface CreateBody {
   media?: MediaFile[]
   thumb?: string
   draft?: boolean
+  options?: PostOptions
   targets?: { instagram?: { as?: Target['as'] }; facebook?: { as?: Target['as'] }; youtube?: { title?: string; privacy?: Target['privacy'] }; tiktok?: object; phone?: object }
 }
 
@@ -48,14 +49,42 @@ function cleanMedia(list: unknown): MediaFile[] {
   return list
     .filter((m): m is MediaFile => Boolean(m && typeof m.path === 'string' && m.path.startsWith('schedule/media/') && (m.type === 'image' || m.type === 'video')))
     .slice(0, 10)
-    .map((m) => ({ path: m.path, type: m.type, bytes: typeof m.bytes === 'number' ? m.bytes : undefined }))
+    .map((m) => ({ path: m.path, type: m.type, bytes: typeof m.bytes === 'number' ? m.bytes : undefined, alt: typeof m.alt === 'string' && m.type === 'image' ? m.alt.slice(0, 900) : undefined }))
+}
+
+function names(list: unknown, max: number): string[] | undefined {
+  if (!Array.isArray(list)) return undefined
+  const clean = [...new Set(list.map((n) => String(n).trim().replace(/^@/, '').toLowerCase()).filter(Boolean))]
+  const bad = clean.find((n) => !/^[a-z0-9._]{1,30}$/.test(n))
+  if (bad) throw new ScheduleError(`“${bad}” isn’t an Instagram username.`, 400)
+  if (clean.length > max) throw new ScheduleError(`Instagram allows up to ${max} here.`, 400)
+  return clean.length ? clean : undefined
+}
+
+/** Keeps only the extras Instagram accepts for this kind of post. */
+function cleanOptions(o: PostOptions | undefined, kind: Target['as']): PostOptions | undefined {
+  if (!o || typeof o !== 'object') return undefined
+  const story = kind === 'story'
+  const reel = kind === 'reel'
+  const trial = reel && o.trial === true
+  const out: PostOptions = {
+    collaborators: story || trial ? undefined : names(o.collaborators, 3),
+    tags: names(o.tags, 20),
+    firstComment: !story && typeof o.firstComment === 'string' && o.firstComment.trim() ? o.firstComment.trim().slice(0, 2200) : undefined,
+    cover: reel && Number.isFinite(o.cover) && o.cover! > 0 ? Math.round(o.cover!) : undefined,
+    location: !story && o.location === true ? true : undefined,
+    aiLabel: o.aiLabel === true ? true : undefined,
+    trial: trial || undefined,
+    commentsOff: !story && o.commentsOff === true ? true : undefined,
+  }
+  return Object.values(out).some((v) => v !== undefined) ? out : undefined
 }
 
 export async function POST(req: NextRequest) {
   const denied = requireKey(req)
   if (denied) return denied
   if (!blobReady()) return notReady()
-  const body = (await req.json().catch(() => ({}))) as { action?: string; id?: string; platform?: Platform } & CreateBody
+  const body = (await req.json().catch(() => ({}))) as { action?: string; id?: string; platform?: Platform; plain?: boolean } & CreateBody
   try {
     switch (body.action) {
       case 'create': {
@@ -90,6 +119,7 @@ export async function POST(req: NextRequest) {
           count: media.length,
           hasVideo,
           draft: body.draft === true ? true : undefined,
+          options: cleanOptions(body.options, targets.instagram?.as || targets.facebook?.as),
           thumb: typeof body.thumb === 'string' && body.thumb.startsWith('data:image/') && body.thumb.length < 80_000 ? body.thumb : undefined,
           targets,
         }
@@ -109,7 +139,7 @@ export async function POST(req: NextRequest) {
         const item = await updateQueue((list) => {
           const it = list.find((x) => x.id === body.id)
           if (!it) throw new ScheduleError('That post is no longer on the calendar.', 404)
-          const started = Object.entries(it.targets).some(([p, t]) => p !== 'phone' && t && t.state !== 'waiting')
+          const started = Object.entries(it.targets).some(([p, t]) => p !== 'phone' && t && t.state !== 'waiting' && t.state !== 'failed')
           if (started && (body.when !== undefined || body.caption !== undefined)) throw new ScheduleError('This post has already started going out, so it can’t be changed.', 409)
           if (body.when !== undefined) {
             const w = Number(body.when)
@@ -143,6 +173,7 @@ export async function POST(req: NextRequest) {
           const t = p ? it?.targets[p] : undefined
           if (!it || !t || t.state !== 'failed') throw new ScheduleError('Nothing to retry.', 404)
           if (!it.media.length) throw new ScheduleError('The files were already cleared. Schedule it again.', 409)
+          if (body.plain) it.options = undefined
           it.targets[p!] = { state: 'waiting', as: t.as, title: t.title, privacy: t.privacy }
           if (it.when < Date.now()) it.when = Date.now()
           it.updated = Date.now()

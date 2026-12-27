@@ -10,11 +10,33 @@ export interface MediaFile {
   path: string
   type: 'image' | 'video'
   bytes?: number
+  /** Picture description for people using a screen reader. */
+  alt?: string
+}
+
+/** Extras under "More options". Instagram unless noted. */
+export interface PostOptions {
+  /** Accounts invited to share the post on their own profile (up to 3). */
+  collaborators?: string[]
+  /** People tagged on the photo, reel or story. */
+  tags?: string[]
+  /** Added right after posting (Instagram and Facebook). */
+  firstComment?: string
+  /** Reel cover: the moment in the video, in milliseconds. */
+  cover?: number
+  /** Tag the BOSS office, taken from the Facebook Page's address. */
+  location?: boolean
+  aiLabel?: boolean
+  /** Reel shown to non-followers first; Instagram shares it with everyone if it does well. */
+  trial?: boolean
+  commentsOff?: boolean
 }
 
 export interface Target {
   state: TargetState
   error?: string
+  /** Posted, but something extra (like the first comment) didn't work. */
+  note?: string
   /** Instagram and Facebook: post | reel | story. */
   as?: 'post' | 'reel' | 'story'
   /** YouTube title and visibility. */
@@ -45,6 +67,7 @@ export interface ScheduleItem {
   hasVideo?: boolean
   /** A draft sits on the calendar but never goes out until someone presses Approve. */
   draft?: boolean
+  options?: PostOptions
   /** Small preview picture (data URL) for the calendar. */
   thumb?: string
   targets: Partial<Record<Platform, Target>>

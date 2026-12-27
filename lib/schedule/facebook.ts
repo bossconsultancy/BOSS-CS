@@ -1,6 +1,6 @@
 import 'server-only'
 import type { AccountStatus, ScheduleItem, Target } from './types'
-import { findPage, graph, tokenProblem, type MetaPage as Page } from './instagram'
+import { addNote, findPage, graph, tokenProblem, type MetaPage as Page } from './instagram'
 import { mediaBytes, mediaLink } from './store'
 
 // "Share to Facebook". Instagram's own switch only works for posts made inside the Instagram app,
@@ -20,9 +20,9 @@ export async function facebookStatus(): Promise<AccountStatus> {
   }
 }
 
-async function uploadPhoto(page: Page, path: string): Promise<string> {
+async function uploadPhoto(page: Page, path: string, alt?: string): Promise<string> {
   const url = await mediaLink(path)
-  return (await graph<{ id: string }>(`${page.id}/photos`, { url, published: false }, 'POST', page.token)).id
+  return (await graph<{ id: string }>(`${page.id}/photos`, { url, published: false, alt_text_custom: alt }, 'POST', page.token)).id
 }
 
 /** Reels and video stories: start, send the file, publish. Returns the video id. */
@@ -39,6 +39,11 @@ async function sendVideo(page: Page, edge: 'video_reels' | 'video_stories', path
   if (!res.ok || !up.success) throw new Error(up.error?.message || up.debug_info?.message || `Facebook didn’t accept the video (${res.status}).`)
   const fin = await graph<{ post_id?: string }>(`${page.id}/${edge}`, { upload_phase: 'finish', video_id, ...extra }, 'POST', page.token)
   return { id: video_id, post: fin.post_id }
+}
+
+async function comment(page: Page, id: string, item: ScheduleItem, t: Target) {
+  if (!item.options?.firstComment) return
+  await graph(`${id}/comments`, { message: item.options.firstComment }, 'POST', page.token).catch((e) => addNote(t, `First comment didn’t work: ${e.message}`))
 }
 
 function finished(t: Target, id: string, link?: string) {
@@ -79,7 +84,10 @@ export async function stepFacebook(item: ScheduleItem, t: Target): Promise<void>
     const { status } = await graph<{ status?: { video_status?: string; processing_phase?: Phase; publishing_phase?: Phase } }>(id, { fields: 'status' }, 'GET', page.token)
     const bad = [status?.processing_phase, status?.publishing_phase].find((p) => p?.status === 'error')
     if (bad || status?.video_status === 'error') throw new Error(bad?.error?.message || 'Facebook couldn’t process this video. Reels must be 3 to 90 seconds, vertical 9:16.')
-    if (status?.publishing_phase?.status === 'complete') return finished(t, id, `https://www.facebook.com/reel/${id}`)
+    if (status?.publishing_phase?.status === 'complete') {
+      finished(t, id, `https://www.facebook.com/reel/${id}`)
+      return comment(page, id, item, t)
+    }
     if (t.at && Date.now() - t.at > 3 * 3600_000) throw new Error('Facebook is still processing this reel. Look on the Page before pressing Try again.')
     return
   }
@@ -87,13 +95,15 @@ export async function stepFacebook(item: ScheduleItem, t: Target): Promise<void>
   if (media.some((m) => m.type === 'video')) throw new Error('Facebook carousels can only hold photos.')
   if (media.length === 1) {
     const url = await mediaLink(media[0].path)
-    const r = await graph<{ id: string; post_id?: string }>(`${page.id}/photos`, { url, caption: item.caption, published: true }, 'POST', page.token)
-    return finished(t, r.post_id || r.id, `https://www.facebook.com/${r.post_id || r.id}`)
+    const r = await graph<{ id: string; post_id?: string }>(`${page.id}/photos`, { url, caption: item.caption, published: true, alt_text_custom: media[0].alt }, 'POST', page.token)
+    finished(t, r.post_id || r.id, `https://www.facebook.com/${r.post_id || r.id}`)
+    return comment(page, r.post_id || r.id, item, t)
   }
   const ids: string[] = []
-  for (const m of media) ids.push(await uploadPhoto(page, m.path))
+  for (const m of media) ids.push(await uploadPhoto(page, m.path, m.alt))
   const params: Record<string, string> = { message: item.caption }
   ids.forEach((id, i) => (params[`attached_media[${i}]`] = JSON.stringify({ media_fbid: id })))
   const r = await graph<{ id: string }>(`${page.id}/feed`, params, 'POST', page.token)
   finished(t, r.id, `https://www.facebook.com/${r.id}`)
+  await comment(page, r.id, item, t)
 }

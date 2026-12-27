@@ -243,7 +243,13 @@ export default function Scheduler() {
         )}
       </div>
 
-      {sheet && <ScheduleSheet start={sheet} onClose={() => setSheet(null)} onDone={(it) => refresh().then(() => notify(it.draft ? 'Draft saved' : 'Scheduled'))} />}
+      {sheet && <ScheduleSheet start={sheet} connected={{ youtube: state?.accounts.youtube.ready, tiktok: state?.accounts.tiktok.ready }} onClose={() => setSheet(null)} onDone={async (it) => {
+            const now = !it.draft && it.when <= Date.now() + 1000
+            await refresh()
+            notify(it.draft ? 'Draft saved' : now ? 'Posting now. Keep this page open.' : 'Scheduled')
+            if (now) runNow().then(refresh, () => refresh())
+          }}
+        />}
       {open && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onClick={() => setOpenId(null)}>
           <div role="dialog" aria-label={open.title} className="max-h-[90vh] w-full max-w-[620px] overflow-y-auto rounded-2xl bg-white p-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>
@@ -306,7 +312,7 @@ function Row({ item, onAction, notify, plain }: { plain?: boolean; item: Schedul
   const [editing, setEditing] = useState(false)
   const [caption, setCaption] = useState(item.caption)
   const [when, setWhen] = useState('')
-  const started = Object.entries(item.targets).some(([p, t]) => p !== 'phone' && t && t.state !== 'waiting')
+  const started = Object.entries(item.targets).some(([p, t]) => p !== 'phone' && t && t.state !== 'waiting' && t.state !== 'failed')
 
   function openEdit() {
     const d = new Date(item.when)
@@ -348,6 +354,13 @@ function Row({ item, onAction, notify, plain }: { plain?: boolean; item: Schedul
           })}
         </div>
         {Object.values(item.targets).map((t, i) => t?.state === 'failed' && t.error ? <p key={i} className="mt-1.5 text-[12.5px] text-red-700">{t.error}</p> : null)}
+
+        {Object.values(item.targets).map((t, i) => (t?.note ? <p key={`n${i}`} className="mt-1.5 text-[12.5px] text-amber-800">{t.note}</p> : null))}
+        {item.options && item.targets.instagram?.state === 'failed' && (
+          <button className="mt-1.5 text-[12.5px] font-semibold text-ink2 underline" onClick={() => onAction({ action: 'retry', id: item.id, platform: 'instagram', plain: true }, 'Will try without the extras')}>
+            Try again without tags and extras
+          </button>
+        )}
 
         {editing ? (
           <div className="mt-3 grid gap-2">

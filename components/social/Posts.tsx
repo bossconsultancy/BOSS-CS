@@ -6,6 +6,7 @@ import { Job, latestSlides, useDesk } from './store'
 import { Dots } from './bits'
 import DesignEditor from './DesignEditor'
 import ScheduleSheet, { type SheetStart } from '../schedule/ScheduleSheet'
+import { runNow } from '../schedule/client'
 import { dataUrlToFile } from '../schedule/client'
 
 export default function Posts() {
@@ -245,7 +246,11 @@ function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: 
           </div>
         </>
       )}
-      {sched && <ScheduleSheet start={sched} onClose={() => setSched(null)} onDone={() => notify('Scheduled — see it in the Scheduler')} />}
+      {sched && <ScheduleSheet start={sched} onClose={() => setSched(null)} onDone={(it) => {
+            const now = !it.draft && it.when <= Date.now() + 1000
+            if (now) runNow().catch(() => {}) // the 15-minute timer is the backup
+            notify(it.draft ? 'Draft saved in the Scheduler' : now ? 'Posting now, see it in the Scheduler' : 'Scheduled, see it in the Scheduler')
+          }} />}
     </article>
   )
 }
