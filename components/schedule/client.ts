@@ -1,6 +1,6 @@
 'use client'
 
-import { upload } from '@vercel/blob/client'
+import { uploadPresigned } from '@vercel/blob/client'
 import type { MediaFile, Platform, ScheduleItem, ScheduleState, Target } from '@/lib/schedule/types'
 
 const KEY = 'boss.schedule.key'
@@ -112,6 +112,14 @@ export async function makeThumb(file: File, at?: number): Promise<string | undef
   }
 }
 
+/** The library hides the site's own message ("Failed to retrieve…"), so ask the route for the real reason. */
+async function uploadProblem(e: unknown, pathname: string): Promise<never> {
+  const payload = { pathname, multipart: false, clientPayload: getKey() }
+  const res = await fetch('/api/schedule/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'blob.generate-presigned-url', payload }) }).catch(() => null)
+  const why = res && !res.ok ? ((await res.json().catch(() => ({}))) as { error?: string }).error : ''
+  throw new Error(why ? `Upload didn’t work: ${why}` : `Upload didn’t work. Check your internet and try again. (${e instanceof Error ? e.message : 'unknown'})`)
+}
+
 /** Upload files straight from the browser to private storage. */
 export async function uploadMedia(id: string, files: File[], onProgress?: (pct: number) => void): Promise<MediaFile[]> {
   const total = files.reduce((s, f) => s + f.size, 0) || 1
@@ -124,14 +132,14 @@ export async function uploadMedia(id: string, files: File[], onProgress?: (pct: 
     const ext = isVideo ? (f.type === 'video/quicktime' ? 'mov' : 'mp4') : 'jpg'
     const pathname = `schedule/media/${id}/${String(i + 1).padStart(2, '0')}.${ext}`
     const before = done
-    await upload(pathname, f, {
+    await uploadPresigned(pathname, f, {
       access: 'private',
       handleUploadUrl: '/api/schedule/upload',
       clientPayload: getKey(),
       contentType: f.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
       multipart: f.size > 20 * 1024 * 1024,
       onUploadProgress: (e) => onProgress?.(Math.round(((before + e.loaded) / total) * 100)),
-    })
+    }).catch((e) => uploadProblem(e, pathname))
     done += f.size
     onProgress?.(Math.round((done / total) * 100))
     out.push({ path: pathname, type: isVideo ? 'video' : 'image', bytes: f.size })
