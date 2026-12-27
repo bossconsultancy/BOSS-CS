@@ -9,6 +9,7 @@ import MoreOptions from './MoreOptions'
 import { writeCaption, type CaptionLang } from './write'
 
 const LANG = 'boss.schedule.captionLang'
+const SHARE = 'boss.schedule.shareFacebook'
 const LANGS: [CaptionLang, string][] = [
   ['en', 'English'],
   ['ta', 'தமிழ்'],
@@ -47,7 +48,8 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
   const [caption, setCaption] = useState(start?.caption || '')
   const [when, setWhen] = useState(localValue(start?.when || defaultTime()))
   const [ig, setIg] = useState(true)
-  const [fb, setFb] = useState(true)
+  // Off unless this computer last chose it: the team shares to Facebook from the Instagram app, which links the two posts.
+  const [fb, setFb] = useState(false)
   const [seconds, setSeconds] = useState(0)
   const [igAs, setIgAs] = useState<NonNullable<Target['as']>>(start?.story ? 'story' : 'post')
   const [yt, setYt] = useState(false)
@@ -74,6 +76,7 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
     try {
       const l = localStorage.getItem(LANG) as CaptionLang | null
       if (l && LANGS.some(([v]) => v === l)) setLang(l)
+      setFb(localStorage.getItem(SHARE) === '1')
     } catch {
       // private mode
     }
@@ -108,6 +111,15 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
       if (mine === run.current) setError(e instanceof Error ? e.message : 'Couldn’t write the caption.')
     } finally {
       if (mine === run.current) setWriting(false)
+    }
+  }
+
+  function shareChoice(on: boolean) {
+    setFb(on)
+    try {
+      localStorage.setItem(SHARE, on ? '1' : '0')
+    } catch {
+      // private mode
     }
   }
 
@@ -328,7 +340,7 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
                 ))}
                 <label className={`ml-auto flex items-center gap-2.5 text-[14px] font-semibold ${fbTooLong ? 'opacity-50' : 'cursor-pointer'}`}>
                   Share to Facebook
-                  <input type="checkbox" role="switch" className="peer sr-only" checked={shareFb} disabled={fbTooLong} onChange={(e) => setFb(e.target.checked)} />
+                  <input type="checkbox" role="switch" className="peer sr-only" checked={shareFb} disabled={fbTooLong} onChange={(e) => shareChoice(e.target.checked)} />
                   <span aria-hidden className="relative h-6 w-11 rounded-full bg-rule transition after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition peer-checked:bg-[#1877f2] peer-checked:after:translate-x-5 peer-focus-visible:ring-4 peer-focus-visible:ring-ink/20" />
                 </label>
                 {fbTooLong && <p className="w-full text-[12.5px] text-red-700">Facebook takes {igAs === 'story' ? 'story videos' : 'reels'} up to {fbLimit} seconds. This one is {Math.round(seconds)}.</p>}

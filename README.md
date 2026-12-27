@@ -21,7 +21,7 @@ Posts saved on the old Render site (Cloudflare KV) do not move over. Once this s
 
 Month calendar for posts, carousels, reels and stories. Drafts wait for **Approve**; nothing else holds a scheduled post back.
 
-- **Instagram + Facebook**: "Share to Facebook" posts the same photos, reel or story to the Page once the Instagram post is up. (Instagram's own switch doesn't work for posts made by an app.) Facebook reels: 3 to 90 seconds. Story videos: up to 60.
+- **Instagram + Facebook**: "Share to Facebook" is off by default (the team shares from the Instagram app so views and likes stay linked) and remembers the last choice. When on, it posts the same photos, reel or story to the Page once the Instagram post is up. (Instagram's own switch doesn't work for posts made by an app.) Facebook reels: 3 to 90 seconds. Story videos: up to 60.
 - **Captions**: adding a photo or video fills the title, caption and hashtags (English, Tamil or both), and never replaces typed words. It looks at the pictures and, for a reel, listens to the first 90 seconds. The phone and website line is added by code. Uses `OPENAI_API_KEY`; optional `OPENAI_CAPTION_MODEL`, `OPENAI_TRANSCRIBE_MODEL`.
 - **More options**: collaborators, tags, first comment, reel cover, office location, AI label, trial reel, comments off.
 - **Timer**: `schedules` in `vercel.json` calls `/api/schedule/run` every 15 minutes (the most the Hobby plan allows, plus up to 15 minutes of delay). The page also posts what's due while it is open.
