@@ -10,6 +10,8 @@ export interface PostContent {
   points: string[] // 0–3 short bullets
   cta: string // 2–6 words
   scene: string // what the imagery should show
+  /** Stock photo searches for this story, best first. */
+  photoSearch?: string[]
   caption: string // social caption (not printed on the image)
   hashtags: string[]
   classificationReason?: string

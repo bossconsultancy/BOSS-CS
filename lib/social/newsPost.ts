@@ -22,6 +22,7 @@ EACH SLIDE has:
 - stat: the ONE figure that matters most, as {"value":"$1,205","label":"what it is, 3 to 10 words"}, or null. Never a date or year.
 - cta: 2 to 4 words ("Ask us how").
 - scene: one sentence describing a real photo for THIS story: the people, the place, what they are doing. A real-life place (kitchen table, campus, clinic, shop, airport), not an office meeting unless the story is about one. No text in it.
+- photoSearch: 2 stock photo searches of 2 to 4 plain English words for the same picture. First with the people ("indian family paperwork", "south asian student campus"), second the thing itself ("passport documents", "house keys"). Simple words a photographer would tag. For scams, crime, refusals or illness use objects only, no people.
 
 HOW MANY SLIDES: count the useful facts. 4 or fewer: one slide. More: a carousel of 3 to 5 slides, and use ALL the useful facts:
  1 = the news and the main facts. Middle = one topic each (who qualifies / what it costs / dates / what changed from before / how to apply), with its own headline. Last = what to do now, as steps.
@@ -33,7 +34,7 @@ RULES: never print when the article was published. Never mention OSAP or student
 
 DEPARTMENTS: ${CATEGORY_LIST.map((c) => `"${c.id}" = ${c.name}`).join('; ')}.
 
-Return ONLY JSON: {"category":"<department id>","caption":"","hashtags":["5 to 7, no #, include BOSSConsultancy"],"slides":[{"kicker":"","headline":"","accent":"","support":"","points":[""],"stat":null,"cta":"","scene":""}]}`
+Return ONLY JSON: {"category":"<department id>","caption":"","hashtags":["5 to 7, no #, include BOSSConsultancy"],"slides":[{"kicker":"","headline":"","accent":"","support":"","points":[""],"stat":null,"cta":"","scene":"","photoSearch":["",""]}]}`
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim().replace(/\s*[—–]\s*/g, (m) => (/\s/.test(m) ? ', ' : '-')) : '')
 
@@ -52,7 +53,7 @@ export async function writeNews(b: NewsBrief): Promise<PostContent[]> {
   const ask = [
     `STORY: ${b.topic}`,
     b.forced ? `Department is fixed: "${b.forced}".` : `Likely department: "${guess}". Change it if another fits better.`,
-    b.language === 'Tamil' ? `LANGUAGE: TAMIL for every field except category, scene and hashtags. Tamil words are long: keep every line shorter than the limits above.\n${TAMIL_STYLE}` : 'LANGUAGE: English.',
+    b.language === 'Tamil' ? `LANGUAGE: TAMIL for every field except category, scene, photoSearch and hashtags. Tamil words are long: keep every line shorter than the limits above.\n${TAMIL_STYLE}` : 'LANGUAGE: English.',
     `SOURCE TEXT:\n${b.source.slice(0, 14000)}`,
   ].join('\n\n')
 
@@ -89,6 +90,7 @@ export async function writeNews(b: NewsBrief): Promise<PostContent[]> {
         points: (Array.isArray(s.points) ? s.points : []).map((p) => good(str(p))).filter((p) => p && !(pub && p.includes(pub))).slice(0, 5),
         cta: str(s.cta) || base.cta,
         scene: str(s.scene) || base.scene,
+        photoSearch: (Array.isArray(s.photoSearch) ? s.photoSearch : []).map(str).filter(Boolean).slice(0, 2),
         caption,
         hashtags: tags.slice(0, 8),
         news: true,

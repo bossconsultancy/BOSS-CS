@@ -8,7 +8,7 @@ const hits = new Map<string, number[]>()
 let day = ''
 let dayCount = 0
 
-const PER_HOUR: Record<string, number> = { design: 40, research: 30, text: 80 }
+const PER_HOUR: Record<string, number> = { design: 40, research: 30, text: 80, photo: 150 }
 const DAILY_CAP = Number(process.env.DAILY_AI_LIMIT || 400)
 
 export function rateLimit(req: NextRequest, kind: keyof typeof PER_HOUR): NextResponse | null {
@@ -24,11 +24,11 @@ export function rateLimit(req: NextRequest, kind: keyof typeof PER_HOUR): NextRe
   if (recent.length >= PER_HOUR[kind]) {
     return NextResponse.json({ error: 'You’ve made a lot of requests this hour — please wait a bit and try again.' }, { status: 429 })
   }
-  if (kind !== 'text' && dayCount >= DAILY_CAP) {
+  if (kind !== 'text' && kind !== 'photo' && dayCount >= DAILY_CAP) {
     return NextResponse.json({ error: 'Today’s limit has been reached. Try again tomorrow.' }, { status: 429 })
   }
   recent.push(now)
   hits.set(key, recent)
-  if (kind !== 'text') dayCount++
+  if (kind !== 'text' && kind !== 'photo') dayCount++
   return null
 }

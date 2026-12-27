@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom'
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { CATEGORY_LIST, type FormatId } from '@/lib/social/brand'
 import { readFileAsDataURL, shrink } from '@/lib/social/clientImage'
+import { LIBRARY_PHOTO, stockApi, stockIsReady, stockSpec, type StockResult } from '@/lib/social/stockClient'
 import { PHOTO_FOCUS, postToDesign } from '@/lib/social/design/fromPost'
 import { renderDesign } from '@/lib/social/design/render'
 import {
@@ -79,10 +80,49 @@ export default function DesignEditor({ job, onClose }: { job: Job; onClose: () =
     setErr('')
     try {
       const r = await post<{ fields: DesignFields; template?: DesignSpec['template']; photo?: string }>({ mode: 'edit', fields: f, instruction: ask, template: spec.template, photo: spec.photo })
-      setSpec((s) => ({ ...s, [lang]: r.fields, ...(r.template ? { template: r.template } : {}), ...(r.photo ? { photo: r.photo, focus: PHOTO_FOCUS[r.photo] || '50% 40%', cutout: false } : {}) }))
+      setSpec((s) => ({ ...s, [lang]: r.fields, ...(r.template ? { template: r.template } : {}), ...(r.photo ? { photo: r.photo, focus: PHOTO_FOCUS[r.photo] || '50% 40%', ...LIBRARY_PHOTO, cutout: false } : {}) }))
       setAsk('')
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'That change didn’t work')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  /** Puts a photo in, then finds the faces so the crop keeps them whole. */
+  async function withFaces(photo: string) {
+    setS({ ...LIBRARY_PHOTO, photo, focus: '50% 35%', cutout: false })
+    const r = await stockApi<{ faces: number[][] }>({ action: 'faces', image: await shrink(photo, 800) }).catch(() => ({ faces: [] }))
+    setSpec((s) => (s.photo === photo ? { ...s, faces: r.faces } : s))
+  }
+
+  /* ---------- free stock photos ---------- */
+  const [stock, setStock] = useState(false)
+  const [find, setFind] = useState(job.post?.photoSearch?.[0] || '')
+  const [hits, setHits] = useState<{ id: string; thumb: string; alt: string; by: string }[]>([])
+  useEffect(() => { stockIsReady().then(setStock) }, [])
+  async function searchStock() {
+    if (!find.trim()) return
+    setBusy('stock')
+    setErr('')
+    try {
+      const r = await stockApi<{ photos: typeof hits }>({ action: 'search', q: find })
+      setHits(r.photos)
+      if (!r.photos.length) setErr('No photos found. Try simpler words.')
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'The photo search failed')
+    } finally {
+      setBusy('')
+    }
+  }
+  async function pickStock(id: string) {
+    setBusy(`use-${id}`)
+    setErr('')
+    try {
+      const r = await stockApi<{ photo: StockResult }>({ action: 'use', id })
+      setS(stockSpec(r.photo))
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'That photo couldn’t be used')
     } finally {
       setBusy('')
     }
@@ -99,7 +139,7 @@ export default function DesignEditor({ job, onClose }: { job: Job; onClose: () =
       const res = await fetch('/api/image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt }) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok || !data.image) throw new Error(data.error || 'The photo didn’t come through')
-      setS({ photo: await shrink(data.image, 1400), focus: '50% 40%', cutout: false })
+      await withFaces(await shrink(data.image, 1400))
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'The photo didn’t come through')
     } finally {
@@ -146,7 +186,8 @@ export default function DesignEditor({ job, onClose }: { job: Job; onClose: () =
     try {
       const png = file.type === 'image/png'
       const data = await shrink(await readFileAsDataURL(file), 1600, png)
-      setS({ photo: data, focus: '50% 40%', cutout: png })
+      if (png) setS({ ...LIBRARY_PHOTO, photo: data, focus: '50% 40%', cutout: true })
+      else await withFaces(data)
     } catch {
       setErr('Couldn’t read that photo.')
     }
@@ -216,9 +257,28 @@ export default function DesignEditor({ job, onClose }: { job: Job; onClose: () =
         </div>
 
         <span className="label mt-5">Photo</span>
+        {stock && (
+          <div className="mb-3">
+            <div className="flex gap-2">
+              <input value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && searchStock()} className="input flex-1" placeholder="Search free photos" />
+              <button onClick={searchStock} disabled={!!busy || !find.trim()} className="btn-ink px-4">{busy === 'stock' ? '…' : 'Search'}</button>
+            </div>
+            {hits.length > 0 && (
+              <div className="mt-2 grid max-h-[330px] grid-cols-4 gap-1.5 overflow-y-auto">
+                {hits.map((p) => (
+                  <button key={p.id} title={`${p.alt} (${p.by})`} onClick={() => pickStock(p.id)} disabled={!!busy} className={`aspect-square overflow-hidden rounded-lg border-2 ${spec.stockId === p.id ? 'border-ink' : 'border-transparent'} ${busy === `use-${p.id}` ? 'animate-pulse' : ''}`}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={p.thumb} alt={p.alt} className="h-full w-full object-cover" loading="lazy" />
+                  </button>
+                ))}
+              </div>
+            )}
+            <a href="https://www.pexels.com" target="_blank" rel="noreferrer" className="mt-1.5 block text-[12px] text-muted underline">Photos provided by Pexels</a>
+          </div>
+        )}
         <div className="grid grid-cols-4 gap-1.5">
           {PHOTO_LIBRARY.map((p) => (
-            <button key={p.id} title={p.label} onClick={() => setS({ photo: p.id, cutout: false, focus: PHOTO_FOCUS[p.id] || '50% 40%' })} className={`aspect-square overflow-hidden rounded-lg border-2 ${spec.photo === p.id ? 'border-ink' : 'border-transparent'}`}>
+            <button key={p.id} title={p.label} onClick={() => setS({ ...LIBRARY_PHOTO, photo: p.id, cutout: false, focus: PHOTO_FOCUS[p.id] || '50% 40%' })} className={`aspect-square overflow-hidden rounded-lg border-2 ${spec.photo === p.id ? 'border-ink' : 'border-transparent'}`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={photoUrl(p.id)} alt={p.label} className="h-full w-full object-cover" loading="lazy" />
             </button>
@@ -227,14 +287,14 @@ export default function DesignEditor({ job, onClose }: { job: Job; onClose: () =
         <div className="mt-2 flex flex-wrap items-center gap-2 text-[13px]">
           <button onClick={aiPhoto} disabled={!!busy} title="Uses OpenAI credit" className="btn-line px-3 py-1.5">{busy === 'photo' ? 'Making a photo…' : 'New AI photo'}</button>
           <button onClick={() => fileRef.current?.click()} className="btn-line px-3 py-1.5">Upload a photo</button>
-          <button onClick={() => setS({ photo: '' })} className="btn-line px-3 py-1.5">No photo</button>
+          <button onClick={() => setS({ ...LIBRARY_PHOTO, photo: '' })} className="btn-line px-3 py-1.5">No photo</button>
           <label className="flex items-center gap-1.5"><input type="checkbox" checked={spec.cutout} onChange={(e) => setS({ cutout: e.target.checked })} /> Cut-out person (transparent PNG)</label>
           <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={onPhoto} />
         </div>
         {spec.photo && !spec.cutout ? (
           <div className="mt-2 grid grid-cols-2 gap-3 text-[12px] text-muted">
-            <label>Move left / right<input type="range" min={0} max={100} value={fx} onChange={(e) => setS({ focus: `${e.target.value}% ${fy}%` })} className="w-full" /></label>
-            <label>Move up / down<input type="range" min={0} max={100} value={fy} onChange={(e) => setS({ focus: `${fx}% ${e.target.value}%` })} className="w-full" /></label>
+            <label>Move left / right<input type="range" min={0} max={100} value={fx} onChange={(e) => setS({ focus: `${e.target.value}% ${fy}%`, faces: [] })} className="w-full" /></label>
+            <label>Move up / down<input type="range" min={0} max={100} value={fy} onChange={(e) => setS({ focus: `${fx}% ${e.target.value}%`, faces: [] })} className="w-full" /></label>
           </div>
         ) : null}
 
@@ -279,8 +339,6 @@ export default function DesignEditor({ job, onClose }: { job: Job; onClose: () =
             <input value={f.note?.text ?? ''} onChange={(e) => setF({ note: { title: f.note?.title ?? '', text: e.target.value } })} className="input" placeholder="Text" />
           </div>
         )}
-        <label className="label mt-4">Button</label>
-        <input value={f.cta} onChange={(e) => setF({ cta: e.target.value })} className="input" />
         <label className="label mt-4">Caption (for the post text, not on the image)</label>
         <textarea value={f.caption} onChange={(e) => setF({ caption: e.target.value })} rows={4} className="input text-sm" />
 

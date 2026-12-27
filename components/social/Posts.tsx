@@ -242,6 +242,9 @@ function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: 
             {job.brief.sources?.slice(0, 2).map((s) => (
               <a key={s.url} href={s.url} target="_blank" rel="noreferrer" className="hover:text-white">↗ {s.title}</a>
             ))}
+            {job.design?.credit && (
+              <a href={job.design.credit.url} target="_blank" rel="noreferrer" className="hover:text-white">Photo: {job.design.credit.name} / Pexels</a>
+            )}
             <button onClick={() => removeJob(job.id)} className="ml-auto hover:text-live">{deck ? 'Delete slide' : 'Delete'}</button>
           </div>
         </>

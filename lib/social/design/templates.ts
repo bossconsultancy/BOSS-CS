@@ -31,6 +31,12 @@ export interface DesignSpec {
   photo: string
   /** CSS object-position for the crop. */
   focus: string
+  /** Faces in the photo as [x, y, width, height] in percent: the crop keeps them whole. [] = crop by `focus` only. */
+  faces?: number[][]
+  /** Who took a stock photo. */
+  credit?: { name: string; url: string }
+  /** Stock photo id, so the next post gets another one. */
+  stockId?: string
   /** Transparent PNG of a person: drawn without a frame. */
   cutout: boolean
   icons: string[]
@@ -77,11 +83,31 @@ export const PHOTO_LIBRARY: { id: string; label: string }[] = [
   { id: 'real-estate-house-plans', label: 'House plans' },
 ]
 
+/** Faces in the library photos (percent). */
+export const LIBRARY_FACES: Record<string, number[][]> = {
+  'accounting-calculator-team': [[23, 20, 14, 21], [50, 22, 13, 20], [71, 25, 11, 17]],
+  'advisor-man-woman-desk': [[18, 14, 16, 23], [72, 18, 14, 21]],
+  'advisor-showing-plan': [[11, 11, 13, 20], [25, 22, 10, 15], [52, 21, 10, 14]],
+  'advisor-tablet-chart': [[21, 27, 12, 17], [55, 24, 15, 22], [74, 30, 13, 20]],
+  'advisor-young-man-laptop': [[39, 23, 13, 19], [68, 20, 14, 21]],
+  'business-meeting-portrait': [[12, 28, 14, 14], [28, 32, 13, 10], [54, 33, 14, 11], [78, 31, 12, 9]],
+  'family-consultation': [[13, 18, 12, 16], [32, 36, 9, 12], [40, 23, 10, 16], [74, 18, 15, 22]],
+  'handshake-team-portrait': [[13, 22, 14, 13], [28, 30, 13, 11], [44, 26, 14, 11], [68, 24, 14, 11], [81, 34, 12, 11]],
+  'legal-consult-law-books': [[34, 20, 12, 19], [64, 22, 16, 24]],
+  'man-laptop-dashboard': [[30, 19, 16, 23], [68, 24, 13, 19]],
+  'man-showing-phone-app': [[28, 17, 17, 26], [69, 20, 13, 20]],
+  'real-estate-house-plans': [[24, 21, 14, 21], [40, 27, 12, 18], [66, 21, 14, 21]],
+  'team-meeting-whiteboard': [[12, 27, 12, 20], [25, 18, 14, 22], [61, 19, 12, 18]],
+  'team-of-four-standing': [[14, 8, 11, 17], [34, 18, 10, 15], [58, 10, 11, 17], [78, 21, 9, 14]],
+  'travel-planning-family': [[20, 20, 10, 15], [32, 21, 10, 14], [52, 22, 9, 13], [79, 20, 9, 13]],
+  'woman-signing-canada-flag': [[35, 22, 12, 18], [66, 27, 14, 20]],
+}
+
 export const ICON_NAMES = ['check', 'doc', 'star', 'search', 'leaf', 'chat', 'people', 'calendar', 'clock', 'cap', 'case', 'home', 'plane', 'scale', 'calc', 'chart', 'shield', 'money', 'pin', 'phone', 'globe'] as const
 
 export const ASSET_BASE = '/social-design/'
 
-const CONTACT = { phone: '+1 416 605 0101', website: 'www.bosscs.com' }
+const CONTACT = { phone: '416 605 0101', website: 'www.bosscs.com' }
 const C = { navy: '#304656', ink: '#1D2C37', body: '#4A5C69', muted: '#5A6C78', bg: '#F3F6F8' }
 
 export function emptyFields(): DesignFields {
@@ -204,11 +230,18 @@ const accentBg = (A: string) =>
 interface Ctx { A: string; lang: DesignLang; noBg: boolean; photo: string }
 const eyebrow = (text: string, x: number, y: number, cls = '') => (text ? `<div class="eyebrow ${cls}" style="left:${x}px;top:${y}px"><i></i>${tx(text)}</div>` : '')
 const chip = (text: string, ic = 'check', cls = '') => `<div class="chip ${cls}"><span class="ic">${icon(ic, 26)}</span><span>${fact(text)}</span></div>`
-const cta = (text: string, x: number, y: number, cls = '') => `<div class="cta ${cls}" style="left:${x}px;top:${y}px"><span>${tx(text)}</span><span class="go">${icon('arrow', 28)}</span></div>`
-const foot = (cls = '', style = '') =>
-  `<div class="foot ${cls}" style="${style}"><span>${icon('phone', 24)}${esc(CONTACT.phone)}</span><i></i><span>${icon('globe', 24)}${esc(CONTACT.website)}</span></div>`
+/** Tells the page which faces to keep whole. `inset` is the part of the frame lost to round corners. */
+const keep = (s: DesignSpec, inset = 0) => {
+  const f = s.faces ?? LIBRARY_FACES[s.photo] ?? []
+  return f.length ? ` data-faces="${esc(JSON.stringify(f))}" data-inset="${inset}"` : ''
+}
+/** The phone number, big: what every post is for. */
+const call = (A: string, size: number, color: string, style = '', web = true) => {
+  const K = palette(A)
+  return `<div class="call" style="color:${color};${style}"><span class="ring" style="width:${Math.round(size * 1.18)}px;height:${Math.round(size * 1.18)}px;background:${A};color:${K.onAccent}">${icon('phone', Math.round(size * 0.66))}</span><span><b style="font-size:${size}px">${CONTACT.phone}</b>${web ? `<i style="font-size:${Math.max(20, Math.round(size * 0.32))}px">${CONTACT.website}</i>` : ''}</span></div>`
+}
 const photo = (s: DesignSpec, src: string, x: number, y: number, w: number, h: number, radius: string, extra = '') =>
-  src ? `<div class="photo" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;border-radius:${radius};${extra}"><img src="${esc(src)}" style="object-position:${esc(s.focus || '50% 40%')}"></div>` : ''
+  src ? `<div class="photo" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;border-radius:${radius};${extra}"><img src="${esc(src)}"${keep(s, radius === '50%' ? 0.12 : radius.startsWith('2') ? 0.05 : 0)} style="object-position:${esc(s.focus || '50% 40%')}"></div>` : ''
 const cutout = (src: string, x: number, y: number, w: number, h: number) =>
   src ? `<img class="deco" src="${esc(src)}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;object-fit:contain;object-position:bottom center;filter:drop-shadow(0 24px 40px rgba(15,30,42,.28))">` : ''
 
@@ -261,16 +294,11 @@ h1 .tb { line-height: 1.15; letter-spacing: 0; }
   font: 500 26px/1.25 P; color: ${C.ink}; width: max-content; max-width: 100%; }
 .chip.dark { color: #fff; }
 .chip .ic { width: 48px; height: 48px; border-radius: 50%; background: ${A}; color: ${K.onAccent}; display: grid; place-items: center; flex: none; box-shadow: 0 6px 16px ${A}55; }
-.cta { position: absolute; display: inline-flex; align-items: center; gap: 20px; background: ${C.ink}; color: #fff; border-radius: 999px;
-  padding: 12px 12px 12px 38px; font: 500 29px P; letter-spacing: -0.01em; box-shadow: 0 18px 36px rgba(20,35,48,.28); white-space: nowrap; }
-.cta.light { background: #fff; color: ${C.ink}; }
-.cta .go { width: 58px; height: 58px; border-radius: 50%; background: ${A}; display: grid; place-items: center; color: ${K.onAccent}; flex: none; }
-.foot { position: absolute; left: 76px; bottom: 52px; display: flex; align-items: center; gap: 22px; font: 400 23px P; color: #5C6E7A; letter-spacing: .01em; }
-.foot.dark { color: rgba(255,255,255,.8); }
-.foot span { display: inline-flex; align-items: center; gap: 10px; }
-.foot i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .5; }
-.foot svg { color: ${K.accentOnLight}; }
-.foot.dark svg { color: #fff; }
+.call { position: absolute; display: inline-flex; align-items: center; gap: 20px; white-space: nowrap; }
+.call .ring { border-radius: 50%; display: grid; place-items: center; flex: none; }
+.call b { display: block; font-family: P; font-weight: 700; line-height: 1; letter-spacing: -0.03em; }
+.call i { display: block; font-family: P; font-style: normal; font-weight: 400; line-height: 1.2; margin-top: 8px; opacity: .78; }
+.box .call { position: static; align-self: flex-start; }
 .photo { position: absolute; overflow: hidden; background: #cfd8de; box-shadow: 0 30px 60px rgba(20,35,48,.22); }
 .photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .note { position: absolute; border-radius: 28px; padding: 24px 28px; font: 300 23px/1.45 P; color: #3D4F5C; }
@@ -282,13 +310,12 @@ h1 .tb { line-height: 1.15; letter-spacing: 0; }
 .card span.d { font: 400 26px/1.4 P; color: ${C.muted}; }
 .num { font-family: L, serif; font-style: italic; font-weight: 500; }
 /* the newer layouts: a column that shrinks as a whole until everything fits */
-.box { position: absolute; display: flex; flex-direction: column; }
+.box { position: absolute; display: flex; flex-direction: column; padding-bottom: 16px; }
 .box > * { flex: none; }
-.box h1, .box .eyebrow, .box .cta, .box .foot { position: static; }
+.box h1, .box .eyebrow { position: static; }
 .box .eyebrow { align-self: flex-start; padding: 0; font-size: 23px; letter-spacing: .16em; }
 .box .eyebrow .tb { font-size: 1.45em; }
 .box h1 .hl { line-height: .8; }
-.box .cta { align-self: flex-start; }
 .grow { flex: 1 1 0 !important; min-height: 0; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
 .pts { display: flex; flex-direction: column; }
@@ -310,29 +337,27 @@ const T: Record<Exclude<DesignTemplate, WideTemplate>, Tpl> = {
     const { A } = x
     const pic = s.cutout
       ? ringLine(470, 430, 680, `${A}55`, 2) + cutout(x.photo, 420, 360, 700, 990)
-      : x.photo ? ringLine(500, 440, 640, `${A}66`, 2) + photo(s, x.photo, 556, 500, 452, 700, '226px 226px 40px 40px') : ''
-    return `${x.noBg ? '' : lightBg(A)}${pic}${spark(940, 450, 54, A)}${spark(512, 1210, 30, C.navy)}
+      : x.photo ? ringLine(500, 420, 640, `${A}66`, 2) + photo(s, x.photo, 556, 486, 452, 680, '226px 226px 40px 40px') : ''
+    return `${x.noBg ? '' : lightBg(A)}${pic}${spark(940, 450, 54, A)}
 ${eyebrow(t.eyebrow, 76, 178, 'glass')}
-<h1 data-fit="420" style="left:76px;top:262px;width:${s.cutout ? 640 : 900}px">${hl(t.headline)}</h1>
+<h1 data-fit="${x.photo && !s.cutout ? 215 : 420}" style="left:76px;top:252px;width:${s.cutout ? 640 : 900}px">${hl(t.headline)}</h1>
 ${t.sub ? `<p class="sub" data-fit="200" data-below="h1" style="left:76px;top:560px;width:${x.photo ? 420 : 900}px">${tx(t.sub, false)}</p>` : ''}
 <div class="chips" data-below=".sub,h1" style="left:76px;top:800px;width:${x.photo && !s.cutout ? 460 : 620}px">${t.chips.slice(0, 3).map((c, i) => chip(c, s.icons[i] || 'check', 'glass')).join('')}</div>
-${t.cta ? cta(t.cta, 76, 1110) : ''}
-${foot('', 'bottom:54px')}`
+${call(A, 92, C.ink, 'left:76px;top:1186px')}`
   },
   list: (s, t, x) => {
     const { A } = x
     return `${x.noBg ? '' : darkBg(A)}
 ${s.cutout
       ? ringLine(600, 90, 520, 'rgba(255,255,255,.25)', 2) + cutout(x.photo, 560, 60, 560, 640)
-      : x.photo ? ringLine(620, 100, 520, 'rgba(255,255,255,.22)', 2) + ringLine(648, 128, 464, A, 3) + photo(s, x.photo, 668, 148, 424, 424, '50%') : ''}
-${spark(626, 540, 46, '#fff')}${spark(980, 110, 26, A)}
+      : x.photo ? ringLine(576, 92, 492, 'rgba(255,255,255,.22)', 2) + ringLine(604, 120, 436, A, 3) + photo(s, x.photo, 622, 138, 400, 400, '50%') : ''}
+${spark(596, 510, 46, '#fff')}${spark(980, 110, 26, A)}
 ${eyebrow(t.eyebrow, 76, 178, 'glass dark')}
-<h1 data-fit="${t.sub ? 230 : 360}" style="left:76px;top:252px;width:${x.photo ? 560 : 900}px;color:#fff;font-size:${t.sub ? 84 : 100}px">${hl(t.headline).replace(/class="hl"/g, `class="hl" style="color:${palette(A).accentOnDark}"`)}</h1>
-${t.sub ? `<p class="sub" data-fit="${x.photo ? 170 : 110}" data-below="h1" style="left:76px;top:470px;width:${x.photo ? 540 : 928}px;color:rgba(255,255,255,.86);font-size:27px">${tx(t.sub, false)}</p>` : ''}
+<h1 data-fit="${t.sub ? 230 : 360}" style="left:76px;top:252px;width:${x.photo ? 510 : 900}px;color:#fff;font-size:${t.sub ? 84 : 100}px">${hl(t.headline).replace(/class="hl"/g, `class="hl" style="color:${palette(A).accentOnDark}"`)}</h1>
+${t.sub ? `<p class="sub" data-fit="${x.photo ? 170 : 110}" data-below="h1" style="left:76px;top:470px;width:${x.photo ? 500 : 928}px;color:rgba(255,255,255,.86);font-size:27px">${tx(t.sub, false)}</p>` : ''}
 <div class="chips" data-below=".sub" style="left:76px;top:650px;width:928px;gap:${t.items.length > 4 ? 10 : 16}px">${t.items.slice(0, 5).map((it, i) =>
       `<div class="chip glass dark" style="width:100%;border-radius:26px;padding:${t.items.length > 4 ? '9px 26px 9px 14px' : '16px 26px 16px 16px'};font-size:${t.items.length > 4 ? 26 : 28}px"><span class="ic" style="background:transparent;box-shadow:none;border:2px solid ${A}"><span class="num" style="font-size:26px;color:#fff">0${i + 1}</span></span><span>${fact(it)}</span></div>`).join('')}</div>
-${t.cta ? cta(t.cta, 76, 1110, 'light') : ''}
-${foot('dark')}`
+${call(A, 100, '#fff', 'left:76px;top:1166px')}`
   },
   cards: (s, t, x) => {
     const { A } = x
@@ -342,9 +367,10 @@ ${foot('dark')}`
 ${eyebrow(t.eyebrow, 76, 178, 'glass')}
 <h1 data-fit="220" style="left:76px;top:262px;width:900px;font-size:86px">${hl(t.headline)}</h1>
 <div class="cards" style="left:76px;top:500px;width:928px">${cards}</div>
-${photo(s, x.photo, 76, 1040, 470, 236, '32px')}
-${t.note || t.sub ? `<div class="note glass" style="left:${x.photo ? 470 : 76}px;top:1068px;width:${x.photo ? 534 : 928}px">${t.note ? `<b>${tx(t.note.title)}</b>${tx(t.note.text, false)}` : tx(t.sub, false)}</div>` : ''}
-${foot('', x.photo ? 'left:600px;bottom:34px;font-size:20px;gap:16px' : '')}`
+<div data-below=".cards" style="position:absolute;left:76px;top:960px;bottom:192px;width:928px;display:flex;gap:20px">
+${x.photo ? `<div style="flex:1.05;border-radius:32px;overflow:hidden;min-height:0"><img src="${esc(x.photo)}"${keep(s)} style="width:100%;height:100%;object-fit:cover;object-position:${esc(s.focus || '50% 40%')};display:block"></div>` : ''}
+${t.note || t.sub ? `<div class="note glass" data-shrink style="position:static;flex:1;overflow:hidden">${t.note ? `<b>${tx(t.note.title)}</b>${tx(t.note.text, false)}` : tx(t.sub, false)}</div>` : ''}</div>
+${call(A, 92, C.ink, 'left:76px;top:1186px')}`
   },
   cta: (s, t, x) => {
     const { A } = x
@@ -352,8 +378,7 @@ ${foot('', x.photo ? 'left:600px;bottom:34px;font-size:20px;gap:16px' : '')}`
 ${s.cutout ? cutout(x.photo, 180, 470, 760, 700) : photo(s, x.photo, 76, 560, 928, 470, '40px', 'border:1.5px solid rgba(255,255,255,.7)')}
 ${eyebrow(t.eyebrow, 76, 178, 'glass')}
 <h1 data-fit="300" style="left:76px;top:262px;width:930px;color:${palette(A).onAccent};font-size:100px">${hl(t.headline).replace(/class="hl"/g, `class="hl" style="color:${palette(A).accentOnAccent}"`).replace(/class="pill"/g, `class="pill" style="background:${palette(A).onAccent};color:${A}"`)}</h1>
-<div class="note glass" style="left:${s.cutout ? 560 : 640}px;top:${s.cutout ? 1040 : 960}px;width:364px;padding:20px 24px"><b style="font-size:22px;letter-spacing:.14em;text-transform:uppercase;color:${palette(A).accentOnLight}">${x.lang === 'ta' ? tx('தொடர்புக்கு') : 'Contact'}</b><div style="font:500 26px/1.5 P;color:${C.ink}">${esc(CONTACT.phone)}<br>${esc(CONTACT.website)}</div></div>
-${t.cta ? cta(t.cta, 76, 1110, 'light') : ''}`
+${call(palette(A).lightLogo ? '#FFFFFF' : C.ink, 124, palette(A).onAccent, 'left:76px;top:1110px')}`
   },
 }
 
@@ -383,9 +408,9 @@ function wide(s: DesignSpec, t: DesignFields, x: Ctx, H: number): string {
     `<h1 style="color:${color};font-size:${size}px">${hl(t.headline).replace(/class="hl"/g, `class="hl" style="color:${accent}"`).replace(/class="pill"/g, `class="pill" style="background:${pill};color:${onPill}"`)}</h1>`
   const pts = (color: string, mark = 'check', size = fs(30)) => points.map((p, i) => `<div class="pt" style="font-size:${size}px">${icon(mark === 'own' ? s.icons[i] || 'check' : mark, size + 6, color)}<span>${fact(p)}</span></div>`).join('')
   const logo = (white: boolean, extra = '') => `<img class="logo" style="left:${M}px;top:${top}px;${extra}" src="${ASSET_BASE}${white ? 'logo_white' : 'logo_navy'}.svg">`
-  const img = (style: string, imgStyle = '') => (x.photo ? `<div class="deco" style="overflow:hidden;${style}"><img src="${esc(x.photo)}" style="width:100%;height:100%;object-fit:cover;object-position:${esc(s.focus || '50% 40%')};display:block;${imgStyle}"></div>` : '')
+  const img = (style: string, imgStyle = '', inset = 0) => (x.photo ? `<div class="deco" style="overflow:hidden;${style}"><img src="${esc(x.photo)}"${keep(s, inset)} style="width:100%;height:100%;object-fit:cover;object-position:${esc(s.focus || '50% 40%')};display:block;${imgStyle}"></div>` : '')
   const box = (l: number, y: number, w: number, h: number, inner: string, cls = '') => `<div class="box ${cls}" data-box style="left:${l}px;top:${y}px;width:${w}px;height:${h}px">${inner}</div>`
-  const end = (dark: boolean, light = dark) => `<div class="row" style="margin-top:30px">${t.cta ? `<div class="cta ${light ? 'light' : ''}"><span>${tx(t.cta)}</span><span class="go">${icon('arrow', 28)}</span></div>` : ''}<div class="foot ${dark ? 'dark' : ''}" style="font-size:22px"><span>${icon('phone', 24)}${esc(CONTACT.phone)}</span><i></i><span>${icon('globe', 24)}${esc(CONTACT.website)}</span></div></div>`
+  const end = (dark: boolean) => call(A, sq ? 86 : 100, dark ? '#fff' : C.ink, `margin-top:${sq ? 24 : 32}px`)
   const gap = (n: number) => `<div style="height:${n}px"></div>`
   const grow = '<div class="grow"></div>'
   const y0 = top + 96 // below the logo
@@ -393,17 +418,16 @@ function wide(s: DesignSpec, t: DesignFields, x: Ctx, H: number): string {
 
   switch (s.template) {
     case 'full':
-      return `<div class="deco" style="inset:0;background:${C.navy}"></div>${img('inset:0')}
-<div class="deco" style="inset:0;background:linear-gradient(180deg,rgba(18,30,39,.72) 0%,rgba(18,30,39,.08) 24%,rgba(18,30,39,.12) 36%,rgba(18,30,39,.86) 66%,rgba(18,30,39,.97) 100%)"></div>
+      return `<div class="deco" style="inset:0;background:#1C2C38"></div>${x.photo ? `<div class="deco" data-above style="left:0;top:0;width:1080px;height:${Math.round(H * 0.6)}px;overflow:hidden"><img src="${esc(x.photo)}"${keep(s)} style="width:100%;height:100%;object-fit:cover;object-position:${esc(s.focus || '50% 40%')};display:block"><div class="deco" style="inset:0;background:linear-gradient(0deg,#1C2C38 0,rgba(28,44,56,.88) 110px,rgba(28,44,56,0) 270px)"></div></div>` : ''}
 <div class="deco" style="left:0;top:0;width:14px;height:100%;background:${A}"></div>
-${logo(true)}
-${box(M, y0, 928, room, `${grow}${lab('#fff')}${gap(18)}${head('#fff', K.accentOnDark, sq ? (n > 3 ? 62 : 78) : n > 3 ? 74 : 90)}${n > 3 ? '' : lead()}${gap(20)}<div style="display:flex;flex-wrap:wrap;gap:12px">${points.map((p, i) => chip(p, s.icons[i] || 'check', 'glass dark')).join('')}</div>${end(true)}`, 'on-dark')}`
+${x.photo ? '' : logo(true)}
+${box(M, y0, 928, room, `${grow}<div class="row">${lab('#fff') || '<span></span>'}${x.photo ? `<img src="${ASSET_BASE}logo_white.svg" style="height:54px">` : ''}</div>${gap(16)}${head('#fff', K.accentOnDark, sq ? (n > 3 ? 62 : 78) : n > 3 ? 74 : 90)}${n > 3 ? '' : lead()}${gap(20)}<div style="display:flex;flex-wrap:wrap;gap:12px">${points.map((p, i) => chip(p, s.icons[i] || 'check', 'glass dark')).join('')}</div>${end(true)}`, 'on-dark')}`
 
     case 'band': {
       const ph = Math.round(H * (sq ? 0.4 : tall ? 0.42 : 0.44))
       return `<div class="deco" style="inset:0;background:#FBFCFD"></div>${glow(620, H - 420, 560, A, 0.2, 120)}
 ${x.photo ? `<div class="deco" style="left:-90px;top:-${ph}px;width:1260px;height:${ph * 2 + 26}px;border-radius:0 0 50% 50% / 0 0 16% 16%;background:${A}"></div>` : ''}
-${x.photo ? `<div class="deco" style="left:-90px;top:-${ph}px;width:1260px;height:${ph * 2}px;border-radius:0 0 50% 50% / 0 0 16% 16%;overflow:hidden"><img src="${esc(x.photo)}" style="position:absolute;left:90px;top:${ph}px;width:1080px;height:${ph}px;object-fit:cover;object-position:${esc((s.focus || '50% 40%').replace(/^\S+/, '50%'))}"></div>` : logo(false)}
+${x.photo ? `<div class="deco" style="left:-90px;top:-${ph}px;width:1260px;height:${ph * 2}px;border-radius:0 0 50% 50% / 0 0 16% 16%;overflow:hidden"><img src="${esc(x.photo)}"${keep(s)} style="position:absolute;left:90px;top:${ph}px;width:1080px;height:${ph}px;object-fit:cover;object-position:${esc((s.focus || '50% 40%').replace(/^\S+/, '50%'))}"></div>` : logo(false)}
 ${box(M, x.photo ? ph + 50 : y0, 928, H - bottom - (x.photo ? ph + 50 : y0), `<div class="row">${lab(C.navy) || '<span></span>'}${x.photo ? `<img src="${ASSET_BASE}logo_navy.svg" style="height:54px">` : ''}</div>${gap(16)}${head(C.ink, K.accentOnLight, sq ? 64 : 80)}${lead()}${gap(16)}<div class="pts">${pts(K.accentOnLight, 'own')}</div>${grow}${end(false)}`)}`
     }
 
@@ -413,16 +437,17 @@ ${box(M, x.photo ? ph + 50 : y0, 928, H - bottom - (x.photo ? ph + 50 : y0), `<d
 <div class="deco" style="left:0;top:0;width:${pw}px;height:${H}px;background:linear-gradient(165deg,#2B4050,#1B2A35);box-shadow:20px 0 60px rgba(10,20,28,.35)"></div>
 <div class="deco" style="left:${pw - 12}px;top:0;width:12px;height:${H}px;background:${A}"></div>
 ${logo(true, 'height:54px')}
-${box(M, y0 + 10, pw - M - 60, room - 10, `${lab('#fff')}${gap(18)}${head('#fff', K.accentOnDark, sq ? 62 : 74)}${lead('', 'font-size:27px')}${gap(20)}<div class="pts">${pts(K.accentOnDark, 'check', fs(29))}</div>${grow}${t.cta ? `${gap(20)}<div class="cta light"><span>${tx(t.cta)}</span><span class="go">${icon('arrow', 28)}</span></div>` : ''}${gap(22)}<div class="foot dark" style="font-size:20px;gap:14px"><span>${esc(CONTACT.phone)}</span><i></i><span>${esc(CONTACT.website)}</span></div>`, 'on-dark')}`
+${box(M, y0 + 10, pw - M - 60, room - 10, `${lab('#fff')}${gap(18)}${head('#fff', K.accentOnDark, sq ? 62 : 74)}${lead('', 'font-size:27px')}${gap(20)}<div class="pts">${pts(K.accentOnDark, 'check', fs(29))}</div>${grow}${gap(22)}${call(A, 62, '#fff')}`, 'on-dark')}`
     }
 
     case 'poster': {
       const on = K.onAccent
-      const size = sq ? 400 : 520
+      const size = sq ? 340 : 430
+      const under = bottom + (sq ? 138 : 178) // the circle sits above the phone number
       return `<div class="deco" style="inset:0;background:${A}"></div>
-${x.photo ? img(`right:-70px;bottom:-60px;width:${size}px;height:${size}px;border-radius:50%;border:12px solid ${on}`, 'filter:grayscale(1) contrast(1.08)') : ringLine(720, H - 420, 520, on, 3)}
+${x.photo ? img(`right:44px;bottom:${under}px;width:${size}px;height:${size}px;border-radius:50%;border:12px solid ${on}`, 'filter:grayscale(1) contrast(1.08)', 0.1) : ringLine(720, H - 420, 520, on, 3)}
 ${logo(K.lightLogo)}
-${box(M, y0 + 6, 928, room - 6, `${lab(on).replace(`background:${A}`, `background:${on}`)}${gap(18)}${head(on, K.accentOnAccent, sq ? 92 : 112, on, A)}${lead('860px', `color:${on};opacity:.92`)}${gap(22)}<div class="pts" style="width:${x.photo ? 928 - size + 80 : 760}px">${pts(on, 'check', fs(28)).replace(/class="pt" style="/g, `class="pt" style="color:${on};border-color:${on}55;`)}</div>${grow}${t.cta ? `<div class="cta ${K.lightLogo ? 'light' : ''}"><span>${tx(t.cta)}</span><span class="go">${icon('arrow', 28)}</span></div>` : ''}${gap(20)}<div style="font:500 24px P;color:${on}">${esc(CONTACT.phone)}&nbsp;&nbsp;·&nbsp;&nbsp;${esc(CONTACT.website)}</div>`)}`
+${box(M, y0 + 6, 928, room - 6, `${lab(on).replace(`background:${A}`, `background:${on}`)}${gap(18)}${head(on, K.accentOnAccent, sq ? 92 : 112, on, A)}${lead('860px', `color:${on};opacity:.92`)}${gap(22)}<div class="pts" style="width:${x.photo ? 928 - size - 10 : 760}px">${pts(on, 'check', fs(28)).replace(/class="pt" style="/g, `class="pt" style="color:${on};border-color:${on}55;`)}</div>${grow}${gap(22)}${call(K.lightLogo ? '#FFFFFF' : C.ink, sq ? 86 : 104, on)}`)}`
     }
 
     case 'stat': {
@@ -470,8 +495,7 @@ function split(s: DesignSpec, t: DesignFields, x: Ctx, W: number, H: number) {
 ${land && t.eyebrow ? `<div class="eyebrow glass ${onDark ? 'dark' : ''}" style="left:${x0}px;top:108px;zoom:.8"><i></i>${tx(t.eyebrow)}</div>` : ''}
 <h1 data-fit="${land ? 250 : 380}" style="left:${x0}px;top:${top}px;width:${px - x0 - 50}px;font-size:${land ? 62 : 76}px;color:${kind === 'accent' ? K.onAccent : onDark ? '#fff' : C.ink}">${kind === 'accent' ? head.replace(/class="hl"/g, `class="hl" style="color:${K.accentOnAccent}"`).replace(/class="pill"/g, `class="pill" style="background:${K.onAccent};color:${A}"`) : kind === 'dark' ? head.replace(/class="hl"/g, `class="hl" style="color:${K.accentOnDark}"`) : head}</h1>
 <div class="chips" data-below="h1" style="left:${x0}px;top:620px;width:${(px - x0 - 30) / z}px;gap:14px;zoom:${z}">${lines.slice(0, n).map((c, i) => chip(c, s.template === 'list' ? 'check' : s.icons[i] || 'check', onDark ? 'glass dark' : 'glass')).join('')}</div>
-${t.cta ? `<div class="cta ${onDark ? 'light' : ''}" style="left:${x0}px;bottom:${land ? 44 : 120}px;zoom:${land ? 0.8 : 0.9}"><span>${tx(t.cta)}</span><span class="go">${icon('arrow', 28)}</span></div>` : ''}
-${land ? '' : foot(onDark ? 'dark' : '', 'bottom:48px')}`
+${call(kind === 'accent' ? (K.lightLogo ? '#FFFFFF' : C.ink) : A, land ? 72 : 62, kind === 'accent' ? K.onAccent : onDark ? '#fff' : C.ink, `left:${x0}px;bottom:${land ? 40 : 60}px`)}`
 }
 
 /** A complete HTML document for one post. It sets document.title to "done" once fonts and fitting are finished. */
@@ -520,6 +544,32 @@ ${opts.exporter ? `<script src="${ASSET_BASE}html-to-image.js"></script>` : ''}
     let floor = 0;
     for (const sel of el.dataset.below.split(",")) for (const o of document.querySelectorAll(sel)) if (o !== el && o.parentElement === el.parentElement) floor = Math.max(floor, o.offsetTop + o.offsetHeight + 34);
     if (el.offsetTop < floor) el.style.top = floor + "px";
+  }
+  // "Full photo": the picture ends where the words begin, so nobody's face is behind text.
+  for (const el of document.querySelectorAll("[data-above]")) {
+    const first = document.querySelector(".box > :not(.grow)"); if (!first) continue;
+    const top = first.getBoundingClientRect().top; el.style.height = Math.max(innerHeight * 0.34, top + 90) + "px"; el.dataset.safe = top;
+  }
+  for (const el of document.querySelectorAll("[data-shrink]")) { let fs = parseFloat(getComputedStyle(el).fontSize) + 4; do { el.style.fontSize = fs + "px"; fs -= 1; } while (el.scrollHeight > el.clientHeight + 1 && fs > 14); }
+  // Crop so whole heads stay in the frame: try every position and keep the best.
+  for (const im of document.querySelectorAll("img[data-faces]")) {
+    const W = im.clientWidth, H = im.clientHeight, iw = im.naturalWidth, ih = im.naturalHeight; if (!W || !H || !iw) continue;
+    const s = Math.max(W / iw, H / ih), w = iw * s, h = ih * s, inset = +im.dataset.inset || 0;
+    const safe = im.closest("[data-above]"); const bottom = safe ? Math.min(H, +safe.dataset.safe) : H * (1 - inset);
+    const heads = JSON.parse(im.dataset.faces).map(([x, y, a, b]) => ({ l: (x - a * 0.25) / 100 * w, r: (x + a * 1.25) / 100 * w, t: Math.max(0, (y - b * 0.45) / 100 * h), b: (y + b * 1.12) / 100 * h }));
+    let best = -1e9, bx = 0, by = 0;
+    for (let i = 0; i <= 60; i++) for (let j = 0; j <= 30; j++) {
+      const X = (w - W) * i / 60, Y = (h - H) * j / 30; let score = 0, cx = 0, cy = 0, n = 0;
+      for (const f of heads) {
+        const area = (f.r - f.l) * (f.b - f.t);
+        const vw = Math.max(0, Math.min(f.r, X + W * (1 - inset)) - Math.max(f.l, X + W * inset)), vh = Math.max(0, Math.min(f.b, Y + bottom) - Math.max(f.t, Y + H * inset * 0.6));
+        const seen = vw * vh / area, size = Math.sqrt(area) / Math.sqrt(W * H);
+        if (seen > 0.97) { score += 1 + size; cx += (f.l + f.r) / 2 - X; cy += (f.t + f.b) / 2 - Y; n++; } else if (seen > 0.03) score -= 1.1 * Math.min(seen, 1 - seen) * 2 + 0.35;
+      }
+      if (n) score -= 0.5 * Math.abs(cx / n - W / 2) / W + 0.4 * Math.abs(cy / n - bottom * 0.42) / H; else score -= 3;
+      if (score > best) { best = score; bx = X; by = Y; }
+    }
+    im.style.objectPosition = -bx + "px " + -by + "px";
   }
   document.title = "done";
 })();

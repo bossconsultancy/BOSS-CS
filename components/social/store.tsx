@@ -6,6 +6,7 @@ import { Idea, Source } from '@/lib/social/ideas'
 import { PostContent } from '@/lib/social/post'
 import { idbGet, idbSet } from '@/lib/social/idb'
 import type { DesignLang, DesignSpec, DesignFields } from '@/lib/social/design/templates'
+import { LIBRARY_PHOTO, stockIsReady, stockSpec, type StockResult } from '@/lib/social/stockClient'
 import { PHOTO_FOCUS, pickLook, postToDesign } from '@/lib/social/design/fromPost'
 import { renderDesign } from '@/lib/social/design/render'
 
@@ -459,14 +460,38 @@ export function DeskProvider({ children, initialTab = 'wire', mode = 'news' }: {
     return [...looks.current, ...saved].filter((l) => l.id !== skip)
   }, [])
 
+  /** A free stock photo that fits the post. One at a time, so two posts never get the same one. */
+  const stockIds = useRef<string[]>([])
+  const stockQueue = useRef<Promise<unknown>>(Promise.resolve())
+  const stockFor = useCallback(
+    (post: PostContent): Promise<Partial<DesignSpec> | null> => {
+      const run = stockQueue.current.then(async () => {
+        if (!(await stockIsReady())) return null
+        const used = [...stockIds.current, ...jobsRef.current.map((j) => j.design?.stockId).filter((x): x is string => Boolean(x))]
+        const { headline, support, points, category, scene, photoSearch } = post
+        const { photo } = await api<{ photo: StockResult | null }>('/api/stock', { action: 'find', post: { headline, support, points, category, scene, photoSearch }, exclude: Array.from(new Set(used)) })
+        if (!photo) return null
+        stockIds.current.push(photo.id)
+        return stockSpec(photo)
+      })
+      stockQueue.current = run.catch(() => undefined)
+      return run.catch((e) => {
+        console.error(e)
+        return null // the photo library steps in
+      })
+    },
+    [api]
+  )
+
   /** Draws the post in the browser with the BOSS design templates (no AI image cost). */
   const design = useCallback(
     async (job: Job, post: PostContent, _deckRef?: string, spec?: DesignSpec): Promise<string | undefined> => {
       patchJob(job.id, { status: 'designing', post })
       try {
         const lang: DesignLang = job.lang ?? (post.language === 'Tamil' || kitRef.current.language === 'Tamil' ? 'ta' : 'en')
-        const d = spec ?? job.design ?? postToDesign(post, { slide: job.slide, total: job.slides, variation: job.variation, tamil: lang === 'ta', recent: recentLooks(job.id) })
+        let d = spec ?? job.design ?? postToDesign(post, { slide: job.slide, total: job.slides, variation: job.variation, tamil: lang === 'ta', recent: recentLooks(job.id) })
         looks.current = [{ id: job.id, template: d.template, photo: d.photo }, ...looks.current.filter((l) => l.id !== job.id)].slice(0, 60)
+        if (!spec && !job.design && d.template !== 'stat' && d.template !== 'brief') d = { ...d, ...(await stockFor(post)) }
         const image = await renderDesign(d, lang, toDesignFormat(job.format))
         patchJob(job.id, { status: 'done', image, base: image, design: d, lang, finished: Date.now(), synced: false })
         return image
@@ -475,7 +500,7 @@ export function DeskProvider({ children, initialTab = 'wire', mode = 'news' }: {
         return undefined
       }
     },
-    [patchJob, recentLooks]
+    [patchJob, recentLooks, stockFor]
   )
 
   const saveDesign = useCallback(
@@ -504,7 +529,7 @@ export function DeskProvider({ children, initialTab = 'wire', mode = 'news' }: {
       const spec = job.design ?? postToDesign(job.post, { slide: job.slide, total: job.slides, tamil: lang === 'ta' })
       const recent = [{ template: spec.template, photo: spec.photo }, ...recentLooks(job.id)]
       const look = pickLook(job.post, recent, { slide: job.slide, total: job.slides, again: true })
-      const next = { ...spec, ...look, cutout: false }
+      const next = { ...spec, ...look, ...LIBRARY_PHOTO, cutout: false, ...(look.template === 'stat' || look.template === 'brief' ? {} : await stockFor(job.post)) }
       looks.current = [{ id: job.id, template: next.template, photo: next.photo }, ...looks.current.filter((l) => l.id !== job.id)].slice(0, 60)
       try {
         await saveDesign(job, next, lang)
@@ -512,7 +537,7 @@ export function DeskProvider({ children, initialTab = 'wire', mode = 'news' }: {
         notify(e instanceof Error ? e.message : 'Couldn’t change the look')
       }
     },
-    [saveDesign, recentLooks, notify]
+    [saveDesign, recentLooks, notify, stockFor]
   )
 
   const createPosts = useCallback(
@@ -586,7 +611,7 @@ export function DeskProvider({ children, initialTab = 'wire', mode = 'news' }: {
       setJobs((js) => [job, ...js])
       const fields = (lang === 'ta' ? spec.ta : spec.en) || spec.en
       api<{ fields: DesignFields; template?: DesignSpec['template']; photo?: string }>('/api/design-text', { mode: 'edit', fields, instruction, template: spec.template, photo: spec.photo })
-        .then((r) => design(job, src.post!, undefined, { ...spec, [lang]: r.fields, ...(r.template ? { template: r.template } : {}), ...(r.photo ? { photo: r.photo, focus: PHOTO_FOCUS[r.photo] || '50% 40%', cutout: false } : {}) }))
+        .then((r) => design(job, src.post!, undefined, { ...spec, [lang]: r.fields, ...(r.template ? { template: r.template } : {}), ...(r.photo ? { photo: r.photo, focus: PHOTO_FOCUS[r.photo] || '50% 40%', ...LIBRARY_PHOTO, cutout: false } : {}) }))
         .catch((e) => patchJob(job.id, { status: 'error', error: e instanceof Error ? e.message : 'Change failed' }))
     },
     [api, patchJob, design]
