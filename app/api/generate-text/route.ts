@@ -6,10 +6,11 @@ import { completeJson, friendlyError, textProvider } from '@/lib/social/openai'
 import { rateLimit } from '@/lib/social/limit'
 import { articleDetails } from '@/lib/social/article'
 import { directPost } from '@/lib/social/artDirector'
+import { writeNews } from '@/lib/social/newsPost'
 import { researchStory } from '@/lib/social/factFinder'
 import { normaliseStyle, StyleId } from '@/lib/social/brand'
 
-export const maxDuration = 60
+export const maxDuration = 120
 
 interface Body {
   topic: string
@@ -121,22 +122,29 @@ export async function POST(request: NextRequest) {
 
   try {
     const isNews = Boolean(body.sources?.length)
-    // Read the article if the idea didn't already bring its details (free).
-    let notes = body.notes || ''
-    if (isNews && !/FROM THE ARTICLE:/.test(notes) && body.sources?.[0]?.url) {
-      const art = await articleDetails(body.sources[0].url, 2500).catch(() => ({ text: '' }))
-      if (art.text) notes = `${notes}\nFROM THE ARTICLE:\n${art.text}`
-    }
+    const notes = body.notes || ''
     const sourceNote = (caption: string) => {
       const src = (body.sources || []).map((x) => x.title).filter(Boolean).slice(0, 2)
       return src.length ? `${caption}\n\nSource: ${src.join(', ')}${body.sourceDate ? ` (${body.sourceDate})` : ''}. General information only, not legal or financial advice.` : caption
     }
 
     if (isNews) {
-      // 1) research the story on the web for real facts, 2) the AI art director designs it from scratch.
-      const facts = await researchStory(topic, notes).catch(() => '')
-      const slides = await directPost({ mode: 'news', topic, notes, facts, forced, language: body.language, sourceTitle: body.sources?.[0]?.title, sourceDate: body.sourceDate })
-      slides.forEach((s) => (s.caption = sourceNote(s.caption)))
+      const src = body.sources?.[0]
+      let article = notes.split('FROM THE ARTICLE:\n')[1] || ''
+      let title = topic
+      if (article.length < 1200 && src?.url) {
+        const r = await articleDetails(src.url, 9000).catch(() => ({ text: '', title: '' }))
+        if (r.text.length > article.length) article = r.text
+        if (r.title && /^The news in this article/.test(topic)) title = r.title
+      }
+      // A long article is enough by itself; a thin one is filled in from the web (about 2 to 3 cents).
+      const facts = article.length < 3500 ? await researchStory(title, `${notes}\n${article}`).catch(() => '') : ''
+      if (article.length + facts.length < 300) {
+        return NextResponse.json({ error: 'Couldn’t open that story, so there are no facts to write from. Paste its text in “News to post”.' }, { status: 422 })
+      }
+      const source = [notes.split('FROM THE ARTICLE:')[0], article && `ARTICLE:\n${article}`, facts && `MORE FACTS FROM THE WEB:\n${facts}`].filter(Boolean).join('\n\n')
+      const slides = await writeNews({ topic: title, source, forced, language: body.language, sourceTitle: src?.title, sourceDate: body.sourceDate })
+      slides.forEach((x) => (x.caption = sourceNote(x.caption)))
       return NextResponse.json({ post: slides[0], slides, demo: false })
     }
 

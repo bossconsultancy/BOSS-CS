@@ -1,16 +1,15 @@
 import 'server-only'
-import { CATEGORIES, CategoryId, isCategoryId, PostType } from './brand'
+import { CATEGORIES, CategoryId, isCategoryId } from './brand'
 import { Idea, Source } from './ideas'
-import { departmentNews, NewsItem, shortDate } from './news'
-import { completeJson, textProvider } from './openai'
+import { alike, bing, departmentNews, NewsItem, shortDate } from './news'
+import { careful, parseJson, textProvider } from './openai'
 import { articleDetails } from './article'
+import { supported } from './facts'
 
-// Research = free news (Google News RSS) + a cheap text model that turns real
-// headlines into post ideas. Every news idea links to the article it came from.
-// If the text model is unavailable, ideas are built from the headlines alone.
+// 1. news.ts gathers and ranks the stories (free). 2. The best ones are opened and read (free).
+// 3. One AI call per department picks from the full stories, and says no to weak ones.
 
 const KINDS = ['news', 'deadline', 'seasonal', 'evergreen'] as const
-const POST_TYPES: PostType[] = ['service', 'informational', 'announcement', 'steps', 'greeting']
 
 /** Topics the client has permanently excluded. */
 const EXCLUDED = /\bosap\b|student loans?/i
@@ -19,16 +18,21 @@ function todayToronto(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto', dateStyle: 'full' }).format(new Date())
 }
 
-const SYSTEM = `You are the research editor for BOSS Consultancy Services in Scarborough, Toronto, Canada. BOSS helps newcomers, students, families and small businesses with immigration, education, employment, legal documents, accounting/tax, investment, business operations, technology and travel.
-You receive REAL news items (numbered). Turn the most useful ones into social media post ideas.
-Rules:
-- Use ONLY facts stated in the given headline/snippet/date. Never add numbers, dates, eligibility or claims that are not there.
-- THE AUDIENCE: South Asian immigrants in the GTA — above all Sri Lankan, Indian and Tamil Canadians (also Pakistani, Bangladeshi, Nepali). STRONGLY prefer news that directly concerns them: India / Sri Lanka visas and processing, Indian & South Asian students and workers, Tamil and South Asian community news in Scarborough, Markham, Brampton and Mississauga, remittances, flights to Colombo/Chennai/Delhi, scams targeting the community. General Canada/Ontario news is fine when it clearly affects newcomer families (rule changes, deadlines, benefits). Skip news with no link to them, crime stories, political fights and celebrity items.
-- Prefer items that matter this week: rule changes, deadlines, official announcements, practical consumer news.
-- Prefer real news reports (government, CBC, Global, CTV, Globe and Mail, CIC News, etc.) over evergreen SEO listicles or course-seller blogs ("Top 10…", "Highest paying jobs…"); use those only if nothing better exists.
-- BOSS is not a law firm, licensed immigration consultant, CPA or financial adviser: angles offer help and guidance, never guarantees.
-- Never mention OSAP or student loans.
-Reply with ONLY JSON: {"ideas":[{"item":<number of the news item, or 0 for an evergreen tip>,"kind":"news|deadline|seasonal|evergreen","topic":"short factual headline, max 12 words","summary":"1–2 sentences restating the item's facts","whyNow":"1 sentence why clients should care","angle":"1 sentence: what the BOSS post says and offers","headline":"post headline, 3–7 punchy words","postType":"informational|announcement|service|steps"}]}`
+const SYSTEM = `You are the news editor for BOSS Consultancy Services in Scarborough, Toronto. You choose which news stories become Instagram posts.
+READERS: South Asian immigrant families in the GTA, above all Sri Lankan, Indian and Tamil Canadians: newcomers, students, workers, parents, small business owners.
+You get numbered stories, most with the text of the article. Score each 0 to 10 for how useful a post about it would be to these readers:
+- 9-10: a rule, fee, date, benefit, rate or programme changed and many of them must act or will gain or lose money.
+- 7-8: clear, useful news with specifics (who, how much, when, what to do), or a scam warning with real details.
+- 4-6: only mildly relevant, vague, or has few concrete facts.
+- 0-3: no link to them, politics, opinion, crime, celebrity, company earnings, an advertisement, or a listicle.
+A government release about a minister's visit, a small local grant to one organisation, or an appointment is 3 or less. Two stories about the same thing: keep the better one, score the other 0.
+A story marked HEADLINE ONLY can score 6 at most.
+Return every story scoring 6 or more, best first, up to the number asked for. FEWER GOOD STORIES IS BETTER than filling the list. An empty list is allowed.
+For each:
+- facts: 4 to 8 facts taken from the article. Each stands alone and is specific: amounts, dates, percentages, who qualifies, conditions, what changes from what to what, how to apply. Copy figures exactly. Under 20 words each. No opinions, no quotes about being "pleased", never a fact that isn't in the text. HEADLINE ONLY stories: only what the headline says.
+- Say "proposed" when it isn't final.
+- BOSS is not a law firm, licensed immigration consultant, CPA or financial adviser: never promise results. Never mention OSAP or student loans.
+Reply with ONLY JSON: {"ideas":[{"item":<story number>,"score":<0-10>,"kind":"news|deadline|seasonal","topic":"what happened, factual, max 14 words","summary":"2 sentences: what changed and for whom","whyNow":"1 sentence: what it means for these families","angle":"1 sentence: what the post should tell them to do","headline":"post headline, 3-8 plain words that say the news","facts":["..."]}]}`
 
 /** Extra editorial focus per department. */
 const FOCUS: Partial<Record<CategoryId, string>> = {
@@ -49,7 +53,7 @@ function sourceOf(n: NewsItem): Source {
   return { title: n.publisher || host, url: n.url }
 }
 
-function fallbackIdeas(dept: CategoryId, news: NewsItem[], count: number): Idea[] {
+function fallbackIdeas(dept: CategoryId, news: (NewsItem & { text?: string })[], count: number): Idea[] {
   const c = CATEGORIES[dept]
   return news.slice(0, count).map((n, i) => ({
     id: `${dept}-${Date.now().toString(36)}-${i}`,
@@ -63,70 +67,96 @@ function fallbackIdeas(dept: CategoryId, news: NewsItem[], count: number): Idea[
     postType: 'informational',
     date: shortDate(n.date),
     sources: [sourceOf(n)],
-    verified: true,
+    verified: (n.text || '').length > 500,
+    details: n.text || undefined,
   }))
 }
 
+interface Read extends NewsItem {
+  text: string
+}
+
+/** Opens a story; if that newsroom blocks us, tries the same story elsewhere. */
+async function open(n: NewsItem): Promise<Read> {
+  const first = await articleDetails(n.url, 7000).catch(() => ({ url: n.url, text: '' }))
+  if (first.text.length > 500) return { ...n, url: first.url, text: first.text }
+  const others = [...(n.also || [])]
+  const found = await bing(n.title).catch(() => [])
+  others.push(...found.filter((x) => alike(x.title, n.title) >= 0.6).map((x) => x.url))
+  for (const url of others.filter((u) => u !== n.url).slice(0, 2)) {
+    const r = await articleDetails(url, 7000).catch(() => ({ url, text: '' }))
+    if (r.text.length > 500) {
+      const from = found.find((x) => x.url === url)?.publisher
+      return { ...n, url: r.url, publisher: from || new URL(r.url).hostname.replace(/^www\./, ''), text: r.text }
+    }
+  }
+  return { ...n, url: first.url, text: first.text }
+}
+
+/** Reads several at a time, and stops waiting before the server would time out. */
+async function readAll(news: NewsItem[], ms = 40_000): Promise<Read[]> {
+  const out: Read[] = news.map((n) => ({ ...n, text: '' }))
+  let next = 0
+  const worker = async () => {
+    while (next < news.length) {
+      const i = next++
+      out[i] = await open(news[i]).catch(() => out[i])
+    }
+  }
+  await Promise.race([Promise.all(Array.from({ length: 4 }, worker)), new Promise((r) => setTimeout(r, ms))])
+  return [...out]
+}
+
 async function pickIdeas(dept: CategoryId, count = 4, opts: { more?: boolean; exclude?: string[] } = {}): Promise<Idea[]> {
-  const news = await departmentNews(dept, { ...opts, max: opts.more ? 18 : 14 })
+  const news = await departmentNews(dept, { ...opts, max: 10 })
   if (!news.length) return []
-  if (!textProvider()) return fallbackIdeas(dept, news, count)
+  const read = (await readAll(news)).sort((a, b) => Number(b.text.length > 500) - Number(a.text.length > 500))
+  if (!textProvider()) return fallbackIdeas(dept, read, count)
 
   const c = CATEGORIES[dept]
-  const list = news
-    .map((n, i) => `${i + 1}. ${n.title} — ${n.publisher || 'unknown'}${n.date ? `, ${shortDate(n.date)}` : ''}${n.snippet ? `\n   ${n.snippet}` : ''}`)
-    .join('\n')
-  const focus = FOCUS[dept] ? `\nFocus for this department: ${FOCUS[dept]}` : ''
-  const user = `Today is ${todayToronto()}. Department: ${c.name}.${focus}
-Pick the ${count} best post ideas for this department (at most 1 evergreen tip; the rest must each come from one numbered item).
+  const list = read
+    .map((n, i) => `### ${i + 1}. ${n.title}\n${n.publisher || 'unknown source'}${n.date ? `, ${shortDate(n.date)}` : ''}\n${n.text.length > 500 ? n.text.slice(0, 2600) : `HEADLINE ONLY. ${n.snippet}`}`)
+    .join('\n\n')
+  const user = `Today is ${todayToronto()}. Department: ${c.name}.${FOCUS[dept] ? `\nFocus: ${FOCUS[dept]}` : ''}
+Choose up to ${count}.
 
-NEWS ITEMS:
+STORIES:
 ${list}`
 
-  let raw: Record<string, unknown>[] = []
-  try {
-    const out = await completeJson(SYSTEM, user)
-    const parsed = JSON.parse(out.replace(/^```json\s*|\s*```$/g, ''))
-    raw = Array.isArray(parsed?.ideas) ? parsed.ideas : []
-  } catch (e) {
-    console.error('research text model failed, using headlines:', e)
-    return fallbackIdeas(dept, news, count)
-  }
-  if (!raw.length) return fallbackIdeas(dept, news, count)
-
+  const parsed = parseJson(await careful(SYSTEM, user))
+  if (!Array.isArray(parsed.ideas)) return fallbackIdeas(dept, read, count) // unreadable reply; an empty list is a real answer
   const used = new Set<number>()
-  const ideas = raw
+  return (parsed.ideas as Record<string, unknown>[])
     .map((r, i): Idea | null => {
-      const topic = str(r.topic)
-      if (!topic) return null
-      const idx = Number(r.item) - 1
-      const item = idx >= 0 && idx < news.length ? news[idx] : null
-      if (item) {
-        if (used.has(idx)) return null
-        used.add(idx)
-      }
-      const kindRaw = str(r.kind)
-      const kind = (KINDS as readonly string[]).includes(kindRaw) ? (kindRaw as Idea['kind']) : 'news'
-      const pt = str(r.postType) as PostType
+      const idx = Number(r?.item) - 1
+      const item = read[idx]
+      const topic = str(r?.topic)
+      if (!item || !topic || used.has(idx) || !(Number(r.score) >= 6)) return null
+      used.add(idx)
+      const source = `${item.title}\n${item.snippet}\n${item.text}`
+      const ok = (x: string) => supported(x, source)
+      const kind = str(r.kind)
+      const headline = str(r.headline)
       return {
         id: `${dept}-${Date.now().toString(36)}-${i}`,
         department: dept,
-        kind: item ? (kind === 'evergreen' ? 'news' : kind) : 'evergreen',
-        topic,
-        summary: str(r.summary),
-        whyNow: str(r.whyNow),
+        kind: (KINDS as readonly string[]).includes(kind) && kind !== 'evergreen' ? (kind as Idea['kind']) : 'news',
+        topic: ok(topic) ? topic : item.title,
+        summary: ok(str(r.summary)) ? str(r.summary) : item.text.split('\n')[0].slice(0, 280),
+        whyNow: ok(str(r.whyNow)) ? str(r.whyNow) : '',
         angle: str(r.angle),
-        headline: str(r.headline).toUpperCase(),
-        postType: POST_TYPES.includes(pt) ? pt : 'informational',
-        date: item ? shortDate(item.date) : '',
-        sources: item ? [sourceOf(item)] : [],
-        verified: Boolean(item),
+        headline: ok(headline) ? headline : item.title,
+        postType: 'informational',
+        date: shortDate(item.date),
+        sources: [sourceOf(item)],
+        verified: item.text.length > 500,
+        details: item.text || undefined,
+        facts: (Array.isArray(r.facts) ? r.facts : []).map(str).filter((f) => f && ok(f)).slice(0, 8),
       }
     })
     .filter((x): x is Idea => Boolean(x))
     .filter((x) => !EXCLUDED.test(`${x.topic} ${x.summary} ${x.angle} ${x.headline}`))
     .slice(0, count)
-  return ideas.length ? ideas : fallbackIdeas(dept, news, count)
 }
 
 /** Clearly-labelled sample ideas so the UI works without any setup. */
@@ -155,27 +185,6 @@ export function parseDepartments(v: unknown): CategoryId[] {
   return Array.from(new Set(v.filter(isCategoryId))).slice(0, 9)
 }
 
-/** Reads each chosen article (free) so ideas carry real details, not just a headline. */
-async function enrich(ideas: Idea[]): Promise<Idea[]> {
-  return Promise.all(
-    ideas.map(async (idea) => {
-      const src = idea.sources[0]
-      if (!src) return idea
-      const { url, text } = await articleDetails(src.url, 2500).catch(() => ({ url: src.url, text: '' }))
-      if (!text) return idea
-      const first = text.split('\n')[0]
-      return {
-        ...idea,
-        details: text,
-        // A thin headline-only summary is replaced by the article's own description.
-        summary: idea.summary && idea.summary.length > 90 ? idea.summary : first.slice(0, 320),
-        sources: [{ title: src.title, url }, ...idea.sources.slice(1)],
-      }
-    })
-  )
-}
-
 export async function researchDepartment(dept: CategoryId, count = 4, opts: { more?: boolean; exclude?: string[] } = {}): Promise<Idea[]> {
-  const ideas = await pickIdeas(dept, count, opts)
-  return enrich(ideas)
+  return pickIdeas(dept, count, opts)
 }

@@ -66,35 +66,75 @@ const decode = (s: string) =>
 
 const BOILER = /cookie|subscribe|newsletter|sign up|advertis|all rights reserved|javascript|log in|your browser|follow us|share this|click here|related:/i
 
-/** Main text of an article page: description + body paragraphs, trimmed. */
+const tidy = (h: string) => decode(h.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').replace(/\s+([.,;:!?])/g, '$1').trim()
+
+/** The story text many newsrooms put in the page for search engines. */
+function structuredBody(html: string): string {
+  let best = ''
+  for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    try {
+      const walk = (o: unknown): void => {
+        if (Array.isArray(o)) return o.forEach(walk)
+        if (!o || typeof o !== 'object') return
+        for (const [k, v] of Object.entries(o)) {
+          if (k === 'articleBody' && typeof v === 'string' && v.length > best.length) best = v
+          else if (typeof v === 'object') walk(v)
+        }
+      }
+      walk(JSON.parse(m[1].trim()))
+    } catch {}
+  }
+  return tidy(best)
+}
+
+export function pageTitle(html: string): string {
+  const m = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=(["'])([\s\S]*?)\1/i)?.[2] || html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || ''
+  return tidy(m).replace(/\s+[|–-]\s+[^|–-]{2,30}$/, '').slice(0, 160)
+}
+
+/** Main text of an article page: description, paragraphs, lists and tables (that's where fees and conditions are). */
 export function extractText(html: string, max = 3000): string {
-  const clean = html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ')
+  const ld = structuredBody(html)
+  const clean = html.replace(/<(script|style|nav|footer|aside|form|noscript|svg)\b[\s\S]*?<\/\1>/gi, ' ')
   const meta =
-    clean.match(/<meta[^>]+(?:property|name)=["'](?:og:description|description)["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
-    clean.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:description|description)["']/i)?.[1] ||
+    clean.match(/<meta[^>]+(?:property|name)=["'](?:og:description|description)["'][^>]+content=(["'])([\s\S]*?)\1/i)?.[2] ||
+    clean.match(/<meta[^>]+content=(["'])([\s\S]*?)\1[^>]+(?:property|name)=["'](?:og:description|description)["']/i)?.[2] ||
     ''
-  const scope = clean.match(/<article[\s\S]*?<\/article>/i)?.[0] || clean
-  const paras = Array.from(scope.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi))
-    .map((m) => decode(m[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim())
-    .filter((p) => p.length > 60 && !BOILER.test(p))
+  // The biggest article block is the story; small ones are "read next" cards.
+  const blocks = [...clean.matchAll(/<article[\s\S]*?<\/article>/gi)].map((m) => m[0]).concat(clean.match(/<main[\s\S]*<\/main>/i)?.[0] || [])
+  const scope = blocks.sort((a, b) => (b.match(/<p[\s>]/gi)?.length || 0) - (a.match(/<p[\s>]/gi)?.length || 0))[0] || clean
+  const paras = Array.from(scope.matchAll(/<(p|li|tr|h2|h3)\b[^>]*>([\s\S]*?)<\/\1>/gi))
+    .map((m) => {
+      const kind = m[1].toLowerCase()
+      const t = tidy(kind === 'tr' ? m[2].replace(/<\/t[dh]>/gi, ' | ') : m[2]).replace(/(\s*\|\s*)+$/, '')
+      if (BOILER.test(t)) return ''
+      if (kind === 'p') return t.length > 40 ? t : ''
+      if (/^h/.test(kind)) return t.length > 8 && t.length < 120 ? `## ${t}` : ''
+      // Lists: keep real ones, not menus made only of links.
+      const linked = tidy((m[2].match(/<a\b[\s\S]*?<\/a>/gi) || []).join(' ')).length
+      return t.length > 12 && t.length < 400 && linked < t.length * 0.8 ? `- ${t}` : ''
+    })
+    .filter(Boolean)
   const seen = new Set<string>()
-  const parts = [decode(meta).trim(), ...paras].filter((p) => p && !seen.has(p) && seen.add(p))
+  const page = [tidy(meta), ...paras].filter((p) => p && !/\bosap\b|student loans?/i.test(p) && !seen.has(p) && seen.add(p))
+  const parts = ld.length > page.join('\n').length * 1.3 ? [tidy(meta), ...(ld.match(/[^.!?]+[.!?]+(\s|$)/g) || [ld])].filter((p) => !/\bosap\b|student loans?/i.test(p)) : page
   let out = ''
   for (const p of parts) {
     if (out.length + p.length > max) break
-    out += (out ? '\n' : '') + p
+    out += (out ? '\n' : '') + p.trim()
   }
   return out
 }
 
 /** Fetches article details; returns '' if the page can't be read (paywall, blocked, timeout). */
-export async function articleDetails(url: string, max = 3000): Promise<{ url: string; text: string }> {
+export async function articleDetails(url: string, max = 3000): Promise<{ url: string; text: string; title?: string }> {
   const real = await resolveNewsUrl(url)
-  if (/(^|\.)news\.google\.com$/.test(new URL(real).hostname)) return { url: real, text: '' }
   try {
+    if (/(^|\.)news\.google\.com$/.test(new URL(real).hostname)) return { url: real, text: '' }
     const res = await get(real, 8000)
     if (!res.ok || !(res.headers.get('content-type') || '').includes('html')) return { url: real, text: '' }
-    return { url: res.url || real, text: extractText(await res.text(), max) }
+    const html = await res.text()
+    return { url: res.url || real, text: extractText(html, max), title: pageTitle(html) }
   } catch {
     return { url: real, text: '' }
   }

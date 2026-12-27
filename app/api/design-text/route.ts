@@ -14,10 +14,11 @@ const FIELD_RULES = `The post's words are JSON fields:
 - eyebrow: small label, 2 to 4 words
 - headline: 4 to 8 words, sentence case (not all capitals). Mark ONE emotional word or short phrase with [square brackets] (shown in elegant italic in the department colour). Optionally mark ONE short hook word with {curly braces} (shown in a solid pill), only when it fits, e.g. {Free}. Never use both on the same words.
 - sub: one sentence, at most about 18 words (hero layout only)
-- chips: up to 3 short benefits, each at most 5 words
-- items: up to 5 short points, each at most 7 words (list layout)
+- chips: up to 5 facts or benefits. A fact is "Label: detail", up to 14 words; keep that shape and every figure
+- items: up to 5 facts, the same shape as chips (when both lists say the same things, keep them the same)
 - cards: up to 4 { title (1 to 3 words), text (at most 7 words) } (cards layout)
 - note: { title, text } or null, a short note beside the photo (cards layout)
+- stat: { value, label } or null, the one big number and what it means (big number layout); keep the value exactly
 - cta: button text, 2 to 4 words
 - caption: 2 to 4 sentences for the social media caption, ending with ${BRAND.phone} and ${BRAND.website}
 Never invent prices, dates, deadlines, seats, statistics, approvals, guarantees or results. Keep every fact that is already there. Never use long dashes.`
@@ -36,10 +37,11 @@ function clean(raw: Record<string, unknown>, before: DesignFields): DesignFields
     eyebrow: nd(str(raw.eyebrow, before.eyebrow)),
     headline: nd(str(raw.headline, before.headline)),
     sub: nd(str(raw.sub, before.sub)),
-    chips: arr(raw.chips, before.chips).slice(0, 3).map(nd),
+    chips: arr(raw.chips, before.chips).slice(0, 5).map(nd),
     items: arr(raw.items, before.items).slice(0, 5).map(nd),
     cards: cards.map((c) => ({ title: nd(c.title), text: nd(c.text) })),
     note: note && note.title ? { title: nd(note.title), text: nd(note.text) } : null,
+    stat: raw.stat && typeof raw.stat === 'object' && str((raw.stat as Record<string, unknown>).value) ? { value: str((raw.stat as Record<string, unknown>).value), label: nd(str((raw.stat as Record<string, unknown>).label)) } : raw.stat === null ? null : before.stat,
     cta: nd(str(raw.cta, before.cta)),
     caption: nd(str(raw.caption, before.caption)),
   }

@@ -134,6 +134,7 @@ export default function Wire() {
                       ? Array.from({ length: Math.min(count, 3) }).map((_, i) => <SkeletonClip key={i} color={c.primary} i={i} />)
                       : list.map((idea, i) => <Clipping key={idea.id} idea={idea} i={i} />)}
                   </div>
+                  {state === 'done' && !list.length && <p className="text-sm text-muted">No strong stories right now.</p>}
                   {state !== 'running' && <MoreNews dept={c.id} />}
                 </div>
               ))}
@@ -215,11 +216,22 @@ function Clipping({ idea, i }: { idea: Idea; i: number }) {
           {KIND_LABEL[idea.kind]}
           {idea.date && <span className="text-muted"> · {idea.date}</span>}
         </span>
-        {idea.verified && <span className="meta inline-flex items-center gap-1 rounded-full bg-ink px-2 py-0.5 text-paper">✓ Verified</span>}
+        {idea.verified && <span className="meta inline-flex items-center gap-1 rounded-full bg-ink px-2 py-0.5 text-paper">✓ Full story</span>}
+        {!idea.verified && idea.sources.length > 0 && <span className="meta rounded-full border border-rule px-2 py-0.5 text-muted">Headline only</span>}
       </div>
 
       <h3 className="mt-3 font-display text-[21px] font-[650] leading-[1.12] tracking-[-0.01em]">{idea.topic}</h3>
       {idea.summary && <p className="mt-2 text-[14px] leading-relaxed text-ink2">{idea.summary}</p>}
+      {idea.facts?.length ? (
+        <ul className="mt-3 space-y-1.5 border-t border-rule pt-3 text-[13px] leading-snug text-ink">
+          {idea.facts.slice(0, 5).map((f) => (
+            <li key={f} className="flex gap-2">
+              <span className="mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: c.primary }} />
+              <span>{f}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-4">
         {idea.sources.map((s) => (

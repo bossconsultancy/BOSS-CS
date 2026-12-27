@@ -20,6 +20,8 @@ export interface Idea {
   sources: Source[]
   verified: boolean // true when backed by at least one grounded web source
   details?: string // key text read from the article itself
+  /** The concrete facts a post can use, checked against the article. */
+  facts?: string[]
 }
 
 export interface DiscoverResult {

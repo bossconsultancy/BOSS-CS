@@ -714,8 +714,8 @@ export function DeskProvider({ children, initialTab = 'wire', mode = 'news' }: {
 
 export function ideaToBrief(i: Idea): Brief {
   return {
-    topic: `${i.topic}. Post angle: ${i.angle} Suggested headline: ${i.headline}`,
-    notes: [i.summary, i.date ? `Date: ${i.date}` : '', i.whyNow, i.details ? `\nFROM THE ARTICLE:\n${i.details}` : ''].filter(Boolean).join(' '),
+    topic: i.topic,
+    notes: [i.summary, i.date ? `Date: ${i.date}` : '', i.whyNow, i.angle, i.facts?.length ? `\nKEY FACTS:\n${i.facts.map((f) => `- ${f}`).join('\n')}` : '', i.details ? `\nFROM THE ARTICLE:\n${i.details}` : ''].filter(Boolean).join(' '),
     category: i.department,
     postType: i.postType,
     sources: i.sources,

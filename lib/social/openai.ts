@@ -65,6 +65,42 @@ export async function completeJson(system: string, user: string): Promise<string
   throw new Error('No text model configured')
 }
 
+/** For work that needs judgement (choosing news, writing from an article): the site's main text model. */
+export async function careful(system: string, user: string): Promise<string> {
+  if (textProvider() !== 'openai') return completeJson(system, user)
+  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
+  const models = [process.env.OPENAI_NEWS_MODEL, process.env.OPENAI_TEXT_MODEL, 'gpt-5.6', 'gpt-4.1-mini'].filter((m, i, a): m is string => Boolean(m) && a.indexOf(m) === i)
+  for (const model of models) {
+    try {
+      const r = await client.chat.completions.create({
+        model,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+      })
+      const out = r.choices[0]?.message?.content
+      if (out) return out
+    } catch (e) {
+      const status = (e as { status?: number })?.status
+      const msg = e instanceof Error ? e.message : String(e)
+      if (status === 404 || /model.*(not found|does not exist|access)/i.test(msg)) continue // this account doesn't have that model
+      throw e
+    }
+  }
+  return completeJson(system, user)
+}
+
+export const parseJson = (out: string): Record<string, unknown> => {
+  try {
+    const v = JSON.parse(out.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, ''))
+    return v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
 export function friendlyError(error: unknown, fallback: string): { message: string; status: number } {
   const msg = error instanceof Error ? error.message : String(error)
   if (/quota|billing|insufficient|rate/i.test(msg)) return { message: `Quota or rate limit reached: ${msg.slice(0, 160)}`, status: 429 }

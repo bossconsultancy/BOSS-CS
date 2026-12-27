@@ -245,13 +245,22 @@ export default function DesignEditor({ job, onClose }: { job: Job; onClose: () =
         <textarea value={f.headline} onChange={(e) => setF({ headline: e.target.value })} rows={2} className="input text-lg" />
         <p className="mt-1 text-[12px] text-muted">Put [square brackets] round the word shown in italic colour, and {'{curly}'} round a word shown in a solid pill.</p>
 
-        {spec.template === 'hero' && (
+        {spec.template !== 'cta' && (
           <>
             <label className="label mt-4">Line under the headline</label>
             <textarea value={f.sub} onChange={(e) => setF({ sub: e.target.value })} rows={2} className="input" />
           </>
         )}
-        {(spec.template === 'hero' || spec.template === 'cta' || isWide(spec.template)) && <div className="mt-4">{list('chips', 3, 'Chips')}</div>}
+        {(spec.template === 'hero' || spec.template === 'cta' || isWide(spec.template)) && <div className="mt-4">{list('chips', isWide(spec.template) ? 5 : 3, 'Facts')}</div>}
+        {spec.template === 'stat' && (
+          <div className="mt-4">
+            <span className="label">Big number</span>
+            <div className="flex gap-2">
+              <input value={f.stat?.value ?? ''} onChange={(e) => setF({ stat: { value: e.target.value, label: f.stat?.label ?? '' } })} className="input w-[130px]" placeholder="$1,205" />
+              <input value={f.stat?.label ?? ''} onChange={(e) => setF({ stat: { value: f.stat?.value ?? '', label: e.target.value } })} className="input flex-1" placeholder="What it means" />
+            </div>
+          </div>
+        )}
         {spec.template === 'list' && <div className="mt-4">{list('items', 5, 'Points')}</div>}
         {spec.template === 'cards' && (
           <div className="mt-4">

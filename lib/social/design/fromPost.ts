@@ -99,13 +99,13 @@ export function pickLook(post: PostContent, recent: { template: string; photo: s
   const fields = postFields(post)
   const covers = COVERS.filter((t) => (t !== 'stat' || statOf(fields)) && (t !== 'brief' || fields.chips.length >= 2))
   const used = recent.map((r) => r.template)
-  // Four points or more only fit in these two, so no fact is dropped.
-  const many = post.points.length >= 4 && !(total > 1 && slide === 1)
+  // The arch layout has room for three points; cards need exactly four with labels.
+  const n = post.points.filter(Boolean).length
+  const fours = n === 4 && post.points.every((p) => /^[^:]{2,30}:\s/.test(p))
   let template: DesignTemplate
-  if (total > 1 && slide === total && total > 2 && !opts.again) template = 'cta'
-  else if (many) template = opts.again || total === 1 ? freshest<DesignTemplate>(['cards', 'list'], used) : 'cards'
-  else if (total > 1 && slide > 1 && !opts.again) template = 'list'
-  else template = freshest(covers, used)
+  if (total > 2 && slide === total && !n && !opts.again) template = 'cta'
+  else if (total > 1 && slide > 1 && !opts.again) template = freshest<DesignTemplate>([...(fours ? ['cards' as const] : []), 'list', 'brief'], used.slice(0, slide - 1))
+  else template = freshest<DesignTemplate>([...covers.filter((t) => n <= 3 || (t !== 'hero' && t !== 'full')), ...(n > 3 ? ['list' as const] : []), ...(fours ? ['cards' as const] : [])], used)
   // Layouts without a photo keep one ready in case the layout is changed, but it doesn't count as used.
   const photo = freshest(DEPT_PHOTOS[post.category] || DEPT_PHOTOS.employment, recent.filter((r) => r.template !== 'stat' && r.template !== 'brief').map((r) => r.photo))
   return { template, photo, focus: PHOTO_FOCUS[photo] || '50% 40%' }
@@ -114,14 +114,13 @@ export function pickLook(post: PostContent, recent: { template: string; photo: s
 export function postFields(post: PostContent): DesignFields {
   const head = markAccent(sentenceCase(post.headline), post.accentWords.map((w) => sentenceCase(w).toLowerCase()))
   const points = post.points.filter(Boolean)
-  const statLine = post.keyStat ? `${post.keyStat}${post.keyStatLabel ? `: ${post.keyStatLabel}` : ''}` : ''
-  const sub = [statLine, post.support].filter(Boolean).join('. ')
   return {
     ...emptyFields(),
     eyebrow: sentenceCase(post.kicker || CATEGORIES[post.category]?.short || ''),
     headline: head,
-    sub,
-    chips: points.slice(0, 3),
+    sub: post.support || '',
+    stat: post.keyStat ? { value: post.keyStat, label: post.keyStatLabel || '' } : null,
+    chips: points.slice(0, 5),
     items: points.slice(0, 5),
     cards: points.slice(0, 4).map((p) => {
       const [title, ...rest] = p.split(/:\s*/)
