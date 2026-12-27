@@ -11,7 +11,9 @@ import { mediaLink } from './store'
 const VERSION = process.env.META_GRAPH_VERSION || 'v24.0'
 export const GRAPH_BASE = `${process.env.META_GRAPH_BASE || 'https://graph.facebook.com'}/${VERSION}`
 
-const env = () => ({ token: process.env.META_ACCESS_TOKEN || '' })
+/** The key as pasted in Vercel, without stray spaces, line breaks, quotes or a "META_ACCESS_TOKEN=" in front. */
+export const metaToken = () => (process.env.META_ACCESS_TOKEN || '').replace(/[\s"'`\u200b\ufeff]/g, '').replace(/^(META_ACCESS_TOKEN=|Bearer)/i, '')
+const env = () => ({ token: metaToken() })
 
 export async function graph<T = Record<string, unknown>>(path: string, params: Record<string, string | boolean | undefined> = {}, method: 'GET' | 'POST' = 'GET', token = env().token): Promise<T> {
   const body = new URLSearchParams()
@@ -25,6 +27,16 @@ export async function graph<T = Record<string, unknown>>(path: string, params: R
   const json = (await res.json().catch(() => ({}))) as { error?: { message?: string; error_user_msg?: string } } & T
   if (!res.ok || json.error) throw new Error(json.error?.error_user_msg || json.error?.message || `Meta said ${res.status}`)
   return json
+}
+
+/** Catches a wrong or cut-off paste before asking Meta. Never includes the key itself. */
+export function tokenProblem(): string | null {
+  const t = metaToken()
+  if (/^\d+\|/.test(t)) return 'That is an app token. Use the one from System users → Generate token (it starts with EAA).'
+  if (!/^EAA/.test(t)) return 'META_ACCESS_TOKEN is not a Meta key: it should start with EAA. Copy it again from System users → Generate token.'
+  if (!/^[A-Za-z0-9]+$/.test(t)) return 'META_ACCESS_TOKEN has characters that don’t belong (like … or •). Use Meta’s Copy button, then paste again.'
+  if (t.length < 100) return `META_ACCESS_TOKEN looks cut off (${t.length} characters). Use Meta’s Copy button, then paste again.`
+  return null
 }
 
 export interface MetaPage {
@@ -71,6 +83,8 @@ async function igId(): Promise<string> {
 
 export async function instagramStatus(): Promise<AccountStatus> {
   if (!env().token) return { ready: false, missing: ['META_ACCESS_TOKEN'] }
+  const wrong = tokenProblem()
+  if (wrong) return { ready: false, problem: wrong }
   try {
     const ig = await igId()
     const me = await graph<{ username?: string }>(ig, { fields: 'username' })

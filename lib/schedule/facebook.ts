@@ -1,6 +1,6 @@
 import 'server-only'
 import type { AccountStatus, ScheduleItem, Target } from './types'
-import { findPage, graph, type MetaPage as Page } from './instagram'
+import { findPage, graph, tokenProblem, type MetaPage as Page } from './instagram'
 import { mediaBytes, mediaLink } from './store'
 
 // "Share to Facebook". Instagram's own switch only works for posts made inside the Instagram app,
@@ -11,6 +11,8 @@ const UPLOAD = process.env.META_GRAPH_BASE || 'https://rupload.facebook.com'
 
 export async function facebookStatus(): Promise<AccountStatus> {
   if (!process.env.META_ACCESS_TOKEN) return { ready: false, missing: ['META_ACCESS_TOKEN'] }
+  const wrong = tokenProblem()
+  if (wrong) return { ready: false, problem: wrong }
   try {
     return { ready: true, name: (await findPage()).name }
   } catch (e) {
