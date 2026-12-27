@@ -168,6 +168,7 @@ export default function Studio() {
     if (!cloud || view !== "editor" || !project) return;
     const id = project.id;
     const h = setInterval(async () => {
+      if (document.hidden) return;
       const cur = projectRef.current;
       if (!cur || cur.id !== id) return;
       if (Date.now() - lastEdit.current < 5000) return;
@@ -182,7 +183,7 @@ export default function Studio() {
       lastSaved.current = JSON.stringify(r.project);
       setProject(r.project);
       if (r.project.updatedBy && r.project.updatedBy !== getUserName()) flash(`Updated with ${r.project.updatedBy}’s changes`);
-    }, 8000);
+    }, 60_000); // once a minute: every check counts against the free storage limit (10,000 reads a month)
     return () => clearInterval(h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cloud, view, project?.id]);
