@@ -16,6 +16,14 @@ export const GRAPH_BASE = `${process.env.META_GRAPH_BASE || 'https://graph.faceb
 export const metaToken = () => (process.env.META_ACCESS_TOKEN || '').replace(/[\s"'`\u200b\ufeff]/g, '').replace(/^(META_ACCESS_TOKEN=|Bearer)/i, '')
 const env = () => ({ token: metaToken() })
 
+export class MetaError extends Error {
+  code?: number
+  constructor(message: string, code?: number) {
+    super(message)
+    this.code = code
+  }
+}
+
 export async function graph<T = Record<string, unknown>>(path: string, params: Record<string, string | boolean | undefined> = {}, method: 'GET' | 'POST' = 'GET', token = env().token): Promise<T> {
   const body = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) if (v !== undefined) body.set(k, String(v))
@@ -25,8 +33,8 @@ export async function graph<T = Record<string, unknown>>(path: string, params: R
     ...(method === 'POST' ? { body } : {}),
     cache: 'no-store',
   })
-  const json = (await res.json().catch(() => ({}))) as { error?: { message?: string; error_user_msg?: string } } & T
-  if (!res.ok || json.error) throw new Error(json.error?.error_user_msg || json.error?.message || `Meta said ${res.status}`)
+  const json = (await res.json().catch(() => ({}))) as { error?: { message?: string; error_user_msg?: string; code?: number } } & T
+  if (!res.ok || json.error) throw new MetaError(json.error?.error_user_msg || json.error?.message || `Meta said ${res.status}`, json.error?.code)
   return json
 }
 

@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AccountStatus, Platform, ScheduleItem, ScheduleState, Target } from '@/lib/schedule/types'
 import { PLATFORM_NAME } from '@/lib/schedule/types'
-import { action, ApiError, getKey, loadSchedule, runNow, saveToDevice, setKey, targetLabel } from './client'
+import { action, ApiError, getKey, loadSchedule, runNow, saveToDevice, targetLabel } from './client'
 import ScheduleSheet from './ScheduleSheet'
 import MonthView from './MonthView'
 import Progress from './Progress'
+import { Hub, KeyGate } from './Hub'
 
 const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -36,7 +37,6 @@ export default function Scheduler() {
   const [state, setState] = useState<ScheduleState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [needKey, setNeedKey] = useState(false)
-  const [keyInput, setKeyInput] = useState('')
   const [sheet, setSheet] = useState<{ when?: number } | null>(null)
   const [view, setView] = useState<'month' | 'list'>('month')
   const [openId, setOpenId] = useState<string | null>(null)
@@ -148,28 +148,23 @@ export default function Scheduler() {
 
   if (needKey)
     return (
-      <Frame>
-        <div className="mx-auto mt-16 max-w-md rounded-[24px] border border-rule bg-white p-7">
-          <h1 className="font-display text-[24px] font-semibold">Scheduler password</h1>
-          <p className="mt-1 text-[15px] text-muted">Posting to the BOSS accounts has its own password (SCHEDULE_PASSWORD in Vercel). This computer remembers it.</p>
-          <form
-            className="mt-5 flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              setKey(keyInput.trim())
-              window.location.reload()
-            }}
-          >
-            <input type="password" autoFocus className="input" value={keyInput} onChange={(e) => setKeyInput(e.target.value)} />
-            <button className="btn-ink" disabled={!keyInput.trim()}>Open</button>
-          </form>
-          {error && error !== 'Wrong scheduler password.' && <p className="mt-3 text-[14px] text-live">{error}</p>}
-        </div>
-      </Frame>
+      <Hub on="/schedule">
+        <KeyGate error={error} />
+      </Hub>
     )
 
   return (
-    <Frame onNew={() => setSheet({})} onCheck={checkNow} checking={checking}>
+    <Hub
+      on="/schedule"
+      actions={
+        <>
+          <button onClick={checkNow} disabled={checking} className="hidden rounded-lg border border-rule bg-white px-3 py-1.5 font-medium hover:bg-paper md:block">
+            {checking ? 'Checking…' : 'Post what’s due now'}
+          </button>
+          <button onClick={() => setSheet({})} className="whitespace-nowrap rounded-lg bg-ink px-3 py-1.5 font-semibold text-white hover:bg-black">+ New</button>
+        </>
+      }
+    >
       <div className="mx-auto max-w-[1240px] px-4 pb-24 pt-8 sm:px-8">
         {error && <div className="mb-5 rounded-xl bg-live/10 px-4 py-3 text-[14px] text-live">{error}</div>}
 
@@ -313,7 +308,7 @@ export default function Scheduler() {
         </div>
       )}
       {toast && <div className="fixed bottom-6 left-1/2 z-[80] -translate-x-1/2 rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-white shadow-xl">{toast}</div>}
-    </Frame>
+    </Hub>
   )
 }
 
@@ -489,36 +484,5 @@ function Accounts({ accounts }: { accounts: ScheduleState['accounts'] }) {
         </div>
       )}
     </section>
-  )
-}
-
-function Frame({ children, onNew, onCheck, checking }: { children: React.ReactNode; onNew?: () => void; onCheck?: () => void; checking?: boolean }) {
-  return (
-    <div className="min-h-screen bg-paper text-ink">
-      <header className="sticky top-0 z-30 border-b border-rule bg-white">
-        <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
-          <a href="/" className="flex items-center gap-2.5 font-display text-[15px] font-semibold">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand/boss-horizontal-navy.svg" alt="BOSS" className="h-7 w-auto" />
-            <span className="border-l border-rule pl-2.5">Scheduler</span>
-          </a>
-          <div className="ml-auto flex items-center gap-2 text-[13.5px]">
-            {onCheck && (
-              <button onClick={onCheck} disabled={checking} className="hidden rounded-lg sm:block border border-rule bg-white px-3 py-1.5 font-medium hover:bg-paper">
-                {checking ? 'Checking…' : 'Post what’s due now'}
-              </button>
-            )}
-            {onNew && (
-              <button onClick={onNew} className="whitespace-nowrap rounded-lg bg-ink px-3 py-1.5 font-semibold text-white hover:bg-black">
-                + New
-              </button>
-            )}
-            <a href="/social" className="hidden rounded-lg sm:block border border-rule bg-white px-3 py-1.5 font-medium hover:bg-paper">Social posts</a>
-            <a href="/" className="whitespace-nowrap rounded-lg border border-rule bg-white px-3 py-1.5 font-medium hover:bg-paper">⌂ Home</a>
-          </div>
-        </div>
-      </header>
-      {children}
-    </div>
   )
 }

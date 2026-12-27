@@ -19,9 +19,9 @@ export async function POST(request: NextRequest) {
       if (typeof b.image !== 'string' || !b.image.startsWith('data:image/') || b.image.length > 2_000_000) return NextResponse.json({ error: 'Bad picture' }, { status: 400 })
       return NextResponse.json({ faces: await findFaces(b.image) })
     }
-    if (!stockReady()) return NextResponse.json({ error: 'Free photos aren’t switched on yet. Add PEXELS_API_KEY in Vercel.' }, { status: 503 })
+    if (!stockReady()) return NextResponse.json({ error: 'Free photos aren’t switched on yet. Add PIXABAY_API_KEY in Vercel.' }, { status: 503 })
     if (b.action === 'search') return NextResponse.json({ photos: await browse(String(b.q || '').trim() || 'south asian family') })
-    if (b.action === 'use' && /^\d{1,12}$/.test(String(b.id))) return NextResponse.json({ photo: await useStock(String(b.id)) })
+    if (b.action === 'use' && /^b?\d{1,12}$/.test(String(b.id))) return NextResponse.json({ photo: await useStock(String(b.id)) })
     if (b.action === 'find' && b.post) return NextResponse.json({ photo: await findStock(b.post, (Array.isArray(b.exclude) ? b.exclude : []).map(String).slice(0, 200)) })
     return NextResponse.json({ error: 'Bad request' }, { status: 400 })
   } catch (e) {

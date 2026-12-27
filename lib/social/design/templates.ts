@@ -34,7 +34,7 @@ export interface DesignSpec {
   /** Faces in the photo as [x, y, width, height] in percent: the crop keeps them whole. [] = crop by `focus` only. */
   faces?: number[][]
   /** Who took a stock photo. */
-  credit?: { name: string; url: string }
+  credit?: { name: string; url: string; site?: string }
   /** Stock photo id, so the next post gets another one. */
   stockId?: string
   /** Transparent PNG of a person: drawn without a frame. */

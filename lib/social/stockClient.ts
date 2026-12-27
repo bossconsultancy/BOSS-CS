@@ -6,7 +6,7 @@ export interface StockResult {
   id: string
   image: string
   faces: number[][]
-  credit: { name: string; url: string }
+  credit: { name: string; url: string; site?: string }
 }
 
 /** Clears what belonged to the previous photo. */

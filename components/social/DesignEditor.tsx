@@ -273,7 +273,7 @@ export default function DesignEditor({ job, onClose }: { job: Job; onClose: () =
                 ))}
               </div>
             )}
-            <a href="https://www.pexels.com" target="_blank" rel="noreferrer" className="mt-1.5 block text-[12px] text-muted underline">Photos provided by Pexels</a>
+            <p className="mt-1.5 text-[12px] text-muted">Free photos from <a href="https://pixabay.com" target="_blank" rel="noreferrer" className="underline">Pixabay</a> and <a href="https://www.pexels.com" target="_blank" rel="noreferrer" className="underline">Pexels</a></p>
           </div>
         )}
         <div className="grid grid-cols-4 gap-1.5">

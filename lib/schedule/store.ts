@@ -130,6 +130,16 @@ export async function mediaBytes(pathname: string): Promise<{ buf: Buffer; type:
   return { buf, type: r.blob.contentType || 'video/mp4' }
 }
 
+/** Small shared files next to the calendar (results history, inbox notes). */
+export async function loadFile<T>(name: string): Promise<T | null> {
+  return (await readJson<T>(`schedule/${name}.json`))?.data ?? null
+}
+
+export async function saveFile(name: string, data: unknown) {
+  if (MOCK) return mockWrite(`schedule/${name}.json`, JSON.stringify(data))
+  await put(`schedule/${name}.json`, JSON.stringify(data), { access: 'private', contentType: 'application/json', addRandomSuffix: false, allowOverwrite: true, cacheControlMaxAge: 60 })
+}
+
 export async function loadSecret<T>(name: string): Promise<T | null> {
   return (await readJson<T>(`schedule/secrets/${name}.json`))?.data ?? null
 }

@@ -3,13 +3,27 @@ import OpenAI from 'openai'
 import { careful, parseJson } from './openai'
 import type { PostContent } from './post'
 
-// Free stock photos from Pexels (PEXELS_API_KEY, 200 searches an hour). A small vision model looks at the
+// Free stock photos from Pixabay (PIXABAY_API_KEY) or Pexels (PEXELS_API_KEY), or both. A small vision model looks at the
 // thumbnails, picks the one that fits the story and says where the faces are, so the design never cuts them.
 
-const API = process.env.PEXELS_API_BASE || 'https://api.pexels.com'
-const key = () => (process.env.PEXELS_API_KEY || '').trim()
-export const stockReady = () => Boolean(key())
+const PEXELS = process.env.PEXELS_API_BASE || 'https://api.pexels.com'
+const PIXABAY = process.env.PIXABAY_API_BASE || 'https://pixabay.com'
+const clean = (v?: string) => (v || '').replace(/[\s"'`]/g, '')
+const pexelsKey = () => clean(process.env.PEXELS_API_KEY)
+const pixabayKey = () => clean(process.env.PIXABAY_API_KEY)
+export const stockReady = () => Boolean(pexelsKey() || pixabayKey())
 
+/** One photo, from either site. Pixabay ids start with "b". */
+interface Shot {
+  id: string
+  small: string
+  medium: string
+  full: string
+  alt: string
+  by: string
+  page: string
+  site: 'Pexels' | 'Pixabay'
+}
 interface Raw {
   id: number
   width: number
@@ -29,24 +43,79 @@ export interface StockPhoto {
   id: string
   image: string
   faces: number[][]
-  credit: { name: string; url: string }
+  credit: { name: string; url: string; site?: string }
 }
 
-async function pexels<T>(path: string): Promise<T> {
-  const res = await fetch(`${API}${path}`, { headers: { Authorization: key() }, next: { revalidate: 86_400 }, signal: AbortSignal.timeout(12_000) })
-  if (res.status === 401 || res.status === 403) throw new Error('Pexels didn’t accept the key. Check PEXELS_API_KEY in Vercel.')
-  if (res.status === 429) throw new Error('The free photo limit is used up for now. Try again in an hour.')
-  if (!res.ok) throw new Error(`Pexels answered ${res.status}. Try again.`)
-  return res.json() as Promise<T>
+async function ask<T>(url: string, site: string, headers: Record<string, string> = {}): Promise<T> {
+  const res = await fetch(url, { headers, next: { revalidate: 86_400 }, signal: AbortSignal.timeout(12_000) })
+  const text = await res.text()
+  if (res.status === 429) throw new Error('The free photo limit is used up for now. Try again later.')
+  if (res.status === 401 || res.status === 403 || /api key/i.test(res.ok ? '' : text)) throw new Error(`${site} didn’t accept the key. Check it in Vercel.`)
+  if (!res.ok) throw new Error(`${site} answered ${res.status}. Try again.`)
+  return JSON.parse(text) as T
 }
 
-async function search(q: string, n = 15): Promise<Raw[]> {
-  const r = await pexels<{ photos?: Raw[] }>(`/v1/search?query=${encodeURIComponent(q.slice(0, 80))}&per_page=${n}&locale=en-US`)
-  return (r.photos || []).filter((p) => Math.min(p.width, p.height) >= 1000 && p.src?.medium)
+const fromPexels = (p: Raw): Shot => {
+  const u = new URL(p.src.original || p.src.large2x)
+  if (!process.env.PEXELS_API_BASE && u.hostname !== 'images.pexels.com') throw new Error('Unexpected photo address')
+  u.search = '?auto=compress&cs=tinysrgb&w=1500'
+  return { id: String(p.id), small: p.src.medium, medium: p.src.large || p.src.medium, full: u.toString(), alt: p.alt || '', by: p.photographer || 'Pexels', page: p.url || 'https://www.pexels.com', site: 'Pexels' }
+}
+interface PixHit {
+  id: number
+  pageURL: string
+  tags?: string
+  webformatURL: string
+  largeImageURL?: string
+  imageWidth: number
+  imageHeight: number
+  user?: string
+}
+const fromPixabay = (p: PixHit): Shot => {
+  const full = p.largeImageURL || p.webformatURL
+  if (!process.env.PIXABAY_API_BASE && !/(^|\.)pixabay\.com$/.test(new URL(full).hostname)) throw new Error('Unexpected photo address')
+  return { id: `b${p.id}`, small: p.webformatURL.replace(/_640(\.\w+)$/, '_340$1'), medium: p.webformatURL, full, alt: p.tags || '', by: p.user || 'Pixabay', page: p.pageURL, site: 'Pixabay' }
+}
+
+const pexels = <T>(path: string) => ask<T>(`${PEXELS}${path}`, 'Pexels', { Authorization: pexelsKey() })
+const pixabay = (query: Record<string, string>) => ask<{ hits?: PixHit[] }>(`${PIXABAY}/api/?${new URLSearchParams({ key: pixabayKey(), image_type: 'photo', safesearch: 'true', ...query })}`, 'Pixabay').then((r) => r.hits || [])
+
+async function search(q: string, n = 15): Promise<Shot[]> {
+  const words = q.slice(0, 80)
+  const lists = await Promise.allSettled([
+    pexelsKey() ? pexels<{ photos?: Raw[] }>(`/v1/search?query=${encodeURIComponent(words)}&per_page=${n}&locale=en-US`).then((r) => (r.photos || []).filter((p) => Math.min(p.width, p.height) >= 1000 && p.src?.medium).map(fromPexels)) : Promise.resolve([]),
+    pixabayKey() ? pixabay({ q: words, per_page: String(Math.max(n, 20)), lang: 'en' }).then((r) => r.filter((p) => Math.min(p.imageWidth, p.imageHeight) >= 1000 && p.webformatURL).map(fromPixabay)) : Promise.resolve([]),
+  ])
+  const ok = lists.flatMap((l) => (l.status === 'fulfilled' ? [l.value] : []))
+  if (!ok.some((l) => l.length)) {
+    const bad = lists.find((l) => l.status === 'rejected')
+    if (bad) throw (bad as PromiseRejectedResult).reason
+  }
+  // Take turns, so both sites are seen when both keys are set.
+  const out: Shot[] = []
+  for (let i = 0; out.length < n && ok.some((l) => l[i]); i++) for (const l of ok) if (l[i] && out.length < n) out.push(l[i])
+  return out
+}
+
+async function byId(id: string): Promise<Shot> {
+  if (id.startsWith('b')) {
+    const [hit] = await pixabay({ id: id.slice(1) })
+    if (!hit) throw new Error('That photo isn’t there any more. Try another.')
+    return fromPixabay(hit)
+  }
+  return fromPexels(await pexels<Raw>(`/v1/photos/${encodeURIComponent(id)}`))
 }
 
 export async function browse(q: string): Promise<StockHit[]> {
-  return (await search(q, 24)).map((p) => ({ id: String(p.id), thumb: p.src.medium, alt: p.alt || '', by: p.photographer || '' }))
+  return (await search(q, 24)).map((p) => ({ id: p.id, thumb: p.small, alt: p.alt, by: `${p.by}, ${p.site}` }))
+}
+
+/** The picture itself: photo sites may turn away the AI's own downloader. */
+async function picture(url: string): Promise<string> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(20_000), cache: 'no-store' })
+  const type = res.headers.get('content-type') || 'image/jpeg'
+  if (!res.ok || !type.startsWith('image/')) throw new Error('That photo couldn’t be downloaded. Try another.')
+  return `data:${type};base64,${Buffer.from(await res.arrayBuffer()).toString('base64')}`
 }
 
 const RULES = `You choose the photo for an Instagram post by a Toronto consultancy. Readers: Sri Lankan, Indian and Tamil Canadian families.
@@ -95,21 +164,12 @@ export async function findFaces(image: string): Promise<number[][]> {
   return cleanFaces((await look(`Find the faces in the photo. Reply with ONLY JSON: {"faces":[[left,top,width,height]]}. ${FACES}`, 'Where are the faces?', [image], 'high')).faces)
 }
 
-async function deliver(p: Raw, faces: number[][]): Promise<StockPhoto> {
-  const u = new URL(p.src.original || p.src.large2x)
-  if (!process.env.PEXELS_API_BASE && u.hostname !== 'images.pexels.com') throw new Error('Unexpected photo address')
-  u.search = '?auto=compress&cs=tinysrgb&w=1500'
-  const res = await fetch(u, { signal: AbortSignal.timeout(20_000), cache: 'no-store' })
-  if (!res.ok) throw new Error('That photo couldn’t be downloaded. Try another.')
-  const type = res.headers.get('content-type') || 'image/jpeg'
-  if (!type.startsWith('image/')) throw new Error('That photo couldn’t be downloaded. Try another.')
-  return { id: String(p.id), image: `data:${type};base64,${Buffer.from(await res.arrayBuffer()).toString('base64')}`, faces, credit: { name: p.photographer || 'Pexels', url: p.url || 'https://www.pexels.com' } }
+async function deliver(p: Shot): Promise<StockPhoto> {
+  const [image, faces] = await Promise.all([picture(p.full), picture(p.medium).then(findFaces).catch(() => [])])
+  return { id: p.id, image, faces, credit: { name: p.by, url: p.page, site: p.site } }
 }
 
-export async function useStock(id: string): Promise<StockPhoto> {
-  const p = await pexels<Raw>(`/v1/photos/${encodeURIComponent(id)}`)
-  return deliver(p, await findFaces(p.src.large || p.src.medium))
-}
+export const useStock = async (id: string): Promise<StockPhoto> => deliver(await byId(id))
 
 /** The best free photo for a post, or null when nothing fits. */
 export async function findStock(post: Partial<PostContent>, exclude: string[] = []): Promise<StockPhoto | null> {
@@ -123,12 +183,13 @@ export async function findStock(post: Partial<PostContent>, exclude: string[] = 
   if (!searches.length) return null
   const lists = await Promise.all(searches.slice(0, 2).map((q) => search(q)))
   const seen = new Set(exclude)
-  const picks: Raw[] = []
-  for (let i = 0; i < 15 && picks.length < 9; i++) for (const l of lists) if (l[i] && !seen.has(String(l[i].id)) && picks.length < 9) (seen.add(String(l[i].id)), picks.push(l[i]))
+  const picks: { p: Shot; pic: string }[] = []
+  const wanted: Shot[] = []
+  for (let i = 0; i < 15 && wanted.length < 9; i++) for (const l of lists) if (l[i] && !seen.has(l[i].id) && wanted.length < 9) (seen.add(l[i].id), wanted.push(l[i]))
+  const pics = await Promise.allSettled(wanted.map((p) => picture(p.small)))
+  pics.forEach((r, i) => r.status === 'fulfilled' && picks.push({ p: wanted[i], pic: r.value }))
   if (!picks.length) return null
-  const r = await look(`${RULES}\nReply with ONLY JSON: {"pick":<photo number or 0>}`, `POST: ${words}\nPhoto idea: ${post.scene || searches[0]}`, picks.map((p) => p.src.medium), 'low')
+  const r = await look(`${RULES}\nReply with ONLY JSON: {"pick":<photo number or 0>}`, `POST: ${words}\nPhoto idea: ${post.scene || searches[0]}`, picks.map((x) => x.pic), 'low')
   const n = Number(r.pick)
-  if (!(n >= 1 && n <= picks.length)) return null
-  const p = picks[n - 1]
-  return deliver(p, await findFaces(p.src.large || p.src.medium))
+  return n >= 1 && n <= picks.length ? deliver(picks[n - 1].p) : null
 }

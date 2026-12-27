@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, CalendarClock, Clapperboard, FileText, Megaphone, Newspaper } from "lucide-react";
+import { ArrowRight, BookOpen, CalendarClock, ChartNoAxesColumn, Clapperboard, FileText, Megaphone, MessagesSquare, Newspaper } from "lucide-react";
 
 export const metadata = { title: "BOSS Designs", description: "BOSS Consultancy Services design tools" };
 
@@ -20,6 +20,18 @@ const TILES = [
     title: "Scheduler",
     tag: "Posting",
     icon: CalendarClock,
+  },
+  {
+    href: "/inbox",
+    title: "Inbox",
+    tag: "Replies",
+    icon: MessagesSquare,
+  },
+  {
+    href: "/results",
+    title: "Results",
+    tag: "Numbers",
+    icon: ChartNoAxesColumn,
   },
   {
     href: "/reels",
