@@ -71,8 +71,8 @@ export default function Scheduler() {
     try {
       const r = await runNow()
       if (r.worked.length) await refresh()
-    } catch {
-      // the page still works; the outside timer carries on
+    } catch (e) {
+      setError(`Posting didn’t start: ${e instanceof Error ? e.message : 'no answer from the site'}`)
     }
   }, [refresh])
 

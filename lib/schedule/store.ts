@@ -3,7 +3,7 @@ import { createHash } from 'crypto'
 import { existsSync, promises as fs, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import path from 'path'
-import { BlobPreconditionFailedError, del, get, issueSignedToken, presignUrl, put } from '@vercel/blob'
+import { BlobPreconditionFailedError, del, get, head, issueSignedToken, presignUrl, put } from '@vercel/blob'
 import type { ScheduleItem } from './types'
 
 // The schedule lives in the same private Vercel Blob store as the flyers and posts.
@@ -31,14 +31,22 @@ export class ScheduleError extends Error {
   }
 }
 
+/**
+ * Storage compresses larger files on the way out and marks their version tag "weak" (W/"…").
+ * A weak tag never matches when saving, so ask for the file uncompressed and drop the mark.
+ */
+const PLAIN = { 'accept-encoding': 'identity' }
+const strong = (etag: string) => etag.replace(/^W\//, '')
+
 async function readJson<T>(pathname: string): Promise<{ data: T; etag: string } | null> {
   if (MOCK) {
     const buf = await fs.readFile(mockFile(pathname)).catch(() => null)
     return buf ? { data: JSON.parse(buf.toString()) as T, etag: createHash('md5').update(buf).digest('hex') } : null
   }
-  const r = await get(pathname, { access: 'private', useCache: false }).catch(() => null)
+  // null only when the file isn't there yet. A storage failure must not look like an empty calendar.
+  const r = await get(pathname, { access: 'private', useCache: false, headers: PLAIN })
   if (!r || r.statusCode !== 200) return null
-  return { data: JSON.parse(await new Response(r.stream).text()) as T, etag: r.blob.etag }
+  return { data: JSON.parse(await new Response(r.stream).text()) as T, etag: strong(r.blob.etag) }
 }
 
 export async function loadQueue(): Promise<{ items: ScheduleItem[]; etag: string | null }> {
@@ -69,8 +77,13 @@ async function saveQueue(items: ScheduleItem[], etag: string | null) {
  * else wrote in between (retries a few times). Returns whatever the change function returns.
  */
 export async function updateQueue<T>(change: (items: ScheduleItem[]) => T | Promise<T>): Promise<T> {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const { items, etag } = await loadQueue()
+  let last = ''
+  for (let attempt = 0; attempt < 6; attempt++) {
+    // After a refusal, take the version tag from the storage service itself. It's read before the
+    // contents, so if someone saves in between, our save is refused rather than undoing theirs.
+    const sure = attempt && !MOCK ? (await head(QUEUE).catch(() => null))?.etag : undefined
+    const { items, etag: read } = await loadQueue()
+    const etag = sure || read
     const before = JSON.stringify(items)
     const result = await change(items)
     if (JSON.stringify(items) === before) return result // nothing changed: don't spend a write
@@ -80,10 +93,12 @@ export async function updateQueue<T>(change: (items: ScheduleItem[]) => T | Prom
     } catch (e) {
       const conflict = e instanceof BlobPreconditionFailedError || (e instanceof Error && /precondition|already exists/i.test(e.message))
       if (!conflict) throw e
+      last = `${e instanceof Error ? e.message : e} read=${read} head=${sure}`
       await new Promise((r) => setTimeout(r, 150 + Math.random() * 300))
     }
   }
-  throw new ScheduleError('The schedule is busy. Try again in a moment.', 409)
+  console.error('schedule: save refused every time:', last)
+  throw new ScheduleError('The calendar couldn’t be saved. Try again in a moment.', 409)
 }
 
 /** Delete files when an item is removed (not critical if it fails). */
