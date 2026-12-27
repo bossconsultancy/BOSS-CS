@@ -4,7 +4,7 @@
 // Portrait is designed at 1080 x 1350; story reuses it with safe zones; square and landscape have split layouts.
 import { toBamini } from './bamini'
 
-export type DesignTemplate = 'hero' | 'list' | 'cards' | 'cta'
+export type DesignTemplate = 'hero' | 'full' | 'band' | 'panel' | 'poster' | 'stat' | 'brief' | 'list' | 'cards' | 'cta'
 export type DesignFormat = 'ig_post' | 'square' | 'story' | 'fb_landscape'
 export type DesignLang = 'en' | 'ta'
 
@@ -19,6 +19,8 @@ export interface DesignFields {
   note: { title: string; text: string } | null
   cta: string
   caption: string
+  /** Big number layout: the number and what it means. Taken from the points when empty. */
+  stat?: { value: string; label: string } | null
 }
 
 export interface DesignSpec {
@@ -45,6 +47,12 @@ export const FORMAT_SIZE: Record<DesignFormat, { w: number; h: number; label: st
 
 export const TEMPLATES: { id: DesignTemplate; name: string; use: string }[] = [
   { id: 'hero', name: 'Hero', use: 'The main offer, photo in an arch, 3 chips' },
+  { id: 'full', name: 'Full photo', use: 'Photo fills the post, words over it' },
+  { id: 'band', name: 'Photo on top', use: 'Wide photo above, words below' },
+  { id: 'panel', name: 'Side panel', use: 'Navy panel beside a tall photo' },
+  { id: 'poster', name: 'Poster', use: 'Department colour, huge headline, black and white photo' },
+  { id: 'stat', name: 'Big number', use: 'One large number, no photo (needs a number in the words)' },
+  { id: 'brief', name: 'Bulletin', use: 'Big words and numbered points, no photo' },
   { id: 'list', name: 'List', use: 'Dark navy, numbered points, round photo' },
   { id: 'cards', name: 'Cards', use: '4 glass cards with icons' },
   { id: 'cta', name: 'Call to action', use: 'Department colour, wide photo, contact' },
@@ -199,6 +207,16 @@ const photo = (s: DesignSpec, src: string, x: number, y: number, w: number, h: n
 const cutout = (src: string, x: number, y: number, w: number, h: number) =>
   src ? `<img class="deco" src="${esc(src)}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;object-fit:contain;object-position:bottom center;filter:drop-shadow(0 24px 40px rgba(15,30,42,.28))">` : ''
 
+/** The number for the big number layout: money, a percentage or a count like 403,000. Never a date or a phone number. */
+export function statOf(t: DesignFields): { value: string; label: string } | null {
+  if (t.stat?.value) return t.stat
+  for (const c of [...t.chips, ...t.items]) {
+    const m = /[$€£]\s?\d[\d,.]*\d?(?:\s?(?:million|billion|[KMB]\b))?|\d+(?:\.\d+)?\s?%|\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?\s?(?:million|billion)/i.exec(c)
+    if (m) return { value: m[0].replace(/[.,]$/, '').trim(), label: c }
+  }
+  return null
+}
+
 function css(A: string, W: number, H: number) {
   const B = ASSET_BASE
   const K = palette(A)
@@ -258,12 +276,27 @@ h1 .tb { line-height: 1.15; letter-spacing: 0; }
 .card b { display: block; font: 500 30px/1.2 P; letter-spacing: -0.015em; color: ${C.ink}; margin-bottom: 6px; }
 .card span.d { font: 300 22px/1.45 P; color: ${C.muted}; }
 .num { font-family: L, serif; font-style: italic; font-weight: 500; }
+/* the newer layouts: a column that shrinks as a whole until everything fits */
+.box { position: absolute; display: flex; flex-direction: column; }
+.box > * { flex: none; }
+.box h1, .box .eyebrow, .box .cta, .box .foot { position: static; }
+.box .eyebrow { align-self: flex-start; padding: 0; font-size: 23px; letter-spacing: .16em; }
+.box .eyebrow .tb { font-size: 1.45em; }
+.box h1 .hl { line-height: .8; }
+.box .cta { align-self: flex-start; }
+.grow { flex: 1 1 0 !important; min-height: 0; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
+.pts { display: flex; flex-direction: column; }
+.pt { display: flex; align-items: flex-start; gap: 18px; font: 400 29px/1.32 P; padding: 17px 0; border-top: 1.5px solid rgba(29,44,55,.16); }
+.pt svg { margin-top: 3px; }
+.on-dark { color: #fff; }
+.on-dark .pt { border-color: rgba(255,255,255,.26); }
 `
 }
 
 /* ---------------- portrait templates (1080 x 1350) ---------------- */
 type Tpl = (s: DesignSpec, t: DesignFields, x: Ctx) => string
-const T: Record<DesignTemplate, Tpl> = {
+const T: Record<Exclude<DesignTemplate, WideTemplate>, Tpl> = {
   hero: (s, t, x) => {
     const { A } = x
     const pic = s.cutout
@@ -314,12 +347,97 @@ ${t.cta ? cta(t.cta, 76, 1110, 'light') : ''}`
   },
 }
 
+/* ---------------- newer layouts: drawn natively at 4:5, 1:1 and 9:16 ---------------- */
+type WideTemplate = 'full' | 'band' | 'panel' | 'poster' | 'stat' | 'brief'
+const WIDE: WideTemplate[] = ['full', 'band', 'panel', 'poster', 'stat', 'brief']
+export const isWide = (t: DesignTemplate): t is WideTemplate => (WIDE as string[]).includes(t)
+/** Which background the layout has, for the landscape version. */
+const TONE: Record<DesignTemplate, 'light' | 'dark' | 'accent'> = { hero: 'light', cards: 'light', band: 'light', stat: 'light', brief: 'light', list: 'dark', full: 'dark', panel: 'dark', cta: 'accent', poster: 'accent' }
+
+function wide(s: DesignSpec, t: DesignFields, x: Ctx, H: number): string {
+  const { A } = x
+  const K = palette(A)
+  const sq = H === 1080
+  const tall = H === 1920
+  // Stories keep the top and bottom clear for Instagram's own buttons.
+  const top = tall ? 250 : 66
+  const bottom = tall ? 330 : 56
+  const M = 76
+  const points = (t.chips.length ? t.chips : t.items.length ? t.items : t.cards.map((c) => c.title)).slice(0, tall ? 5 : 3)
+  const lab = (color: string) => (t.eyebrow ? `<div class="eyebrow" style="color:${color}"><i></i>${tx(t.eyebrow)}</div>` : '')
+  const head = (color: string, accent: string, size: number, pill = A, onPill = K.onAccent) =>
+    `<h1 style="color:${color};font-size:${size}px">${hl(t.headline).replace(/class="hl"/g, `class="hl" style="color:${accent}"`).replace(/class="pill"/g, `class="pill" style="background:${pill};color:${onPill}"`)}</h1>`
+  const pts = (color: string, mark = 'check', size = tall ? 35 : 30) => points.map((p, i) => `<div class="pt" style="font-size:${size}px">${icon(mark === 'own' ? s.icons[i] || 'check' : mark, size + 6, color)}<span>${tx(p, false)}</span></div>`).join('')
+  const logo = (white: boolean, extra = '') => `<img class="logo" style="left:${M}px;top:${top}px;${extra}" src="${ASSET_BASE}${white ? 'logo_white' : 'logo_navy'}.svg">`
+  const img = (style: string, imgStyle = '') => (x.photo ? `<div class="deco" style="overflow:hidden;${style}"><img src="${esc(x.photo)}" style="width:100%;height:100%;object-fit:cover;object-position:${esc(s.focus || '50% 40%')};display:block;${imgStyle}"></div>` : '')
+  const box = (l: number, y: number, w: number, h: number, inner: string, cls = '') => `<div class="box ${cls}" data-box style="left:${l}px;top:${y}px;width:${w}px;height:${h}px">${inner}</div>`
+  const end = (dark: boolean, light = dark) => `<div class="row" style="margin-top:30px">${t.cta ? `<div class="cta ${light ? 'light' : ''}"><span>${tx(t.cta)}</span><span class="go">${icon('arrow', 28)}</span></div>` : ''}<div class="foot ${dark ? 'dark' : ''}" style="font-size:22px"><span>${icon('phone', 24)}${esc(CONTACT.phone)}</span><i></i><span>${icon('globe', 24)}${esc(CONTACT.website)}</span></div></div>`
+  const gap = (n: number) => `<div style="height:${n}px"></div>`
+  const grow = '<div class="grow"></div>'
+  const y0 = top + 96 // below the logo
+  const room = H - bottom - y0
+
+  switch (s.template) {
+    case 'full':
+      return `<div class="deco" style="inset:0;background:${C.navy}"></div>${img('inset:0')}
+<div class="deco" style="inset:0;background:linear-gradient(180deg,rgba(18,30,39,.72) 0%,rgba(18,30,39,.08) 24%,rgba(18,30,39,.12) 36%,rgba(18,30,39,.86) 66%,rgba(18,30,39,.97) 100%)"></div>
+<div class="deco" style="left:0;top:0;width:14px;height:100%;background:${A}"></div>
+${logo(true)}
+${box(M, y0, 928, room, `${grow}${lab('#fff')}${gap(18)}${head('#fff', K.accentOnDark, sq ? 82 : 96)}${gap(20)}<div style="display:flex;flex-wrap:wrap;gap:12px">${points.map((p, i) => chip(p, s.icons[i] || 'check', 'glass dark')).join('')}</div>${end(true)}`, 'on-dark')}`
+
+    case 'band': {
+      const ph = Math.round(H * (sq ? 0.4 : tall ? 0.42 : 0.44))
+      return `<div class="deco" style="inset:0;background:#FBFCFD"></div>${glow(620, H - 420, 560, A, 0.2, 120)}
+${x.photo ? `<div class="deco" style="left:-90px;top:-${ph}px;width:1260px;height:${ph * 2 + 26}px;border-radius:0 0 50% 50% / 0 0 16% 16%;background:${A}"></div>` : ''}
+${x.photo ? `<div class="deco" style="left:-90px;top:-${ph}px;width:1260px;height:${ph * 2}px;border-radius:0 0 50% 50% / 0 0 16% 16%;overflow:hidden"><img src="${esc(x.photo)}" style="position:absolute;left:90px;top:${ph}px;width:1080px;height:${ph}px;object-fit:cover;object-position:${esc((s.focus || '50% 40%').replace(/^\S+/, '50%'))}"></div>` : logo(false)}
+${box(M, x.photo ? ph + 50 : y0, 928, H - bottom - (x.photo ? ph + 50 : y0), `<div class="row">${lab(C.navy) || '<span></span>'}${x.photo ? `<img src="${ASSET_BASE}logo_navy.svg" style="height:54px">` : ''}</div>${gap(16)}${head(C.ink, K.accentOnLight, sq ? 72 : 88)}${gap(20)}<div class="pts">${pts(K.accentOnLight, 'own')}</div>${grow}${end(false)}`)}`
+    }
+
+    case 'panel': {
+      const pw = x.photo ? 600 : 1080
+      return `${img(`left:${pw - 40}px;top:0;width:${1080 - pw + 40}px;height:${H}px`)}
+<div class="deco" style="left:0;top:0;width:${pw}px;height:${H}px;background:linear-gradient(165deg,#2B4050,#1B2A35);box-shadow:20px 0 60px rgba(10,20,28,.35)"></div>
+<div class="deco" style="left:${pw - 12}px;top:0;width:12px;height:${H}px;background:${A}"></div>
+${logo(true, 'height:54px')}
+${box(M, y0 + 10, pw - M - 60, room - 10, `${lab('#fff')}${gap(18)}${head('#fff', K.accentOnDark, sq ? 68 : 80)}${gap(24)}<div class="pts">${pts(K.accentOnDark, 'check', tall ? 33 : 30)}</div>${grow}${t.cta ? `${gap(20)}<div class="cta light"><span>${tx(t.cta)}</span><span class="go">${icon('arrow', 28)}</span></div>` : ''}${gap(22)}<div class="foot dark" style="font-size:20px;gap:14px"><span>${esc(CONTACT.phone)}</span><i></i><span>${esc(CONTACT.website)}</span></div>`, 'on-dark')}`
+    }
+
+    case 'poster': {
+      const on = K.onAccent
+      const size = sq ? 400 : 520
+      return `<div class="deco" style="inset:0;background:${A}"></div>
+${x.photo ? img(`right:-70px;bottom:-60px;width:${size}px;height:${size}px;border-radius:50%;border:12px solid ${on}`, 'filter:grayscale(1) contrast(1.08)') : ringLine(720, H - 420, 520, on, 3)}
+${logo(K.lightLogo)}
+${box(M, y0 + 6, 928, room - 6, `${lab(on).replace(`background:${A}`, `background:${on}`)}${gap(18)}${head(on, K.accentOnAccent, sq ? 104 : 124, on, A)}${gap(26)}<div class="pts" style="width:${x.photo ? 928 - size + 80 : 760}px">${pts(on, 'check', tall ? 33 : 29).replace(/class="pt" style="/g, `class="pt" style="color:${on};border-color:${on}55;`)}</div>${grow}${t.cta ? `<div class="cta ${K.lightLogo ? 'light' : ''}"><span>${tx(t.cta)}</span><span class="go">${icon('arrow', 28)}</span></div>` : ''}${gap(20)}<div style="font:500 24px P;color:${on}">${esc(CONTACT.phone)}&nbsp;&nbsp;·&nbsp;&nbsp;${esc(CONTACT.website)}</div>`)}`
+    }
+
+    case 'stat': {
+      const st = statOf(t)
+      const rest = points.filter((p) => p !== st?.label)
+      const v = st?.value || ''
+      const vs = Math.min(sq ? 250 : 320, Math.floor(1560 / Math.max(3, v.length)))
+      return `<div class="deco" style="inset:0;background:#fff"></div>
+<div class="deco" style="left:0;top:0;width:1080px;height:${Math.round(H * 0.5)}px;background:linear-gradient(180deg,${A}2b,${A}00)"></div>${ringLine(760, -160, 520, `${A}55`, 2)}
+${logo(false)}
+${box(M, y0 + 8, 928, room - 8, `${lab(C.navy)}${gap(12)}${v ? `<div style="font:700 ${vs}px/1 P;letter-spacing:-.055em;color:${K.accentOnLight};white-space:nowrap;margin-left:-8px">${esc(v)}</div><div style="font:400 32px/1.35 P;color:${C.body};margin-top:10px;max-width:820px">${tx(st!.label, false)}</div>` : ''}${grow}${head(C.ink, K.accentOnLight, sq ? 66 : 82)}${gap(18)}<div class="pts">${rest.map((p) => `<div class="pt">${icon('check', 34, K.accentOnLight)}<span>${tx(p, false)}</span></div>`).join('')}</div>${end(false)}`)}`
+    }
+
+    default: {
+      // brief
+      return `<div class="deco" style="inset:0;background:#F4F1EA"></div><div class="deco" style="left:0;bottom:0;width:1080px;height:22px;background:${A}"></div>
+${logo(false)}
+<div class="deco" style="left:${M}px;top:${y0 - 8}px;width:928px;height:3px;background:${C.ink}"></div>
+${box(M, y0 + 22, 928, room - 22 - 14, `${lab(C.navy)}${gap(20)}${head(C.ink, K.accentOnLight, sq ? 88 : 108)}${grow}<div class="pts">${points.map((p, i) => `<div class="pt" style="align-items:center;font-size:31px;padding:${sq ? 13 : 22}px 0"><span class="num" style="font-size:${sq ? 56 : 72}px;line-height:1;color:${K.accentOnLight};width:86px;flex:none">${i + 1}</span><span>${tx(p, false)}</span></div>`).join('')}</div>${end(false)}`)}`
+    }
+  }
+}
+
 /* ---------------- square and landscape ---------------- */
 function split(s: DesignSpec, t: DesignFields, x: Ctx, W: number, H: number) {
   const { A } = x
   const land = W > H
   const K = palette(A)
-  const kind = s.template === 'list' ? 'dark' : s.template === 'cta' ? 'accent' : 'light'
+  const kind = TONE[s.template] || 'light'
   // "onDark" = white text and white logo; a light accent colour (e.g. yellow) gets dark text instead
   const onDark = kind === 'dark' || (kind === 'accent' && K.lightLogo)
   const bg = kind === 'dark' ? darkBg(A) : kind === 'accent' ? accentBg(A) : lightBg(A)
@@ -351,8 +469,10 @@ export function designHtml(spec: DesignSpec, lang: DesignLang, fmt: DesignFormat
   const x: Ctx = { A, lang, noBg: false, photo: photoUrl(spec.photo) }
   const dark = spec.template === 'list' || (spec.template === 'cta' && palette(A).lightLogo)
   let body: string
-  if (fmt === 'ig_post' || fmt === 'story') {
-    const inner = (T[spec.template] || T.hero)(spec, t, { ...x, noBg: fmt === 'story' })
+  if (isWide(spec.template) && fmt !== 'fb_landscape') {
+    body = wide(spec.template === 'stat' && !statOf(t) ? { ...spec, template: 'brief' } : spec, t, x, H)
+  } else if (fmt === 'ig_post' || fmt === 'story') {
+    const inner = (T[spec.template as Exclude<DesignTemplate, WideTemplate>] || T.hero)(spec, t, { ...x, noBg: fmt === 'story' })
     const full = spec.template === 'list' ? darkBg(A) : spec.template === 'cta' ? accentBg(A) : lightBg(A)
     body = `${fmt === 'story' ? `<div class="deco" style="inset:0;transform:scaleY(1.42);transform-origin:top">${full}</div>` : ''}<div class="stage" style="top:${fmt === 'story' ? 285 : 0}px">${inner}<img class="logo" src="${ASSET_BASE}${dark ? 'logo_white' : 'logo_navy'}.svg"></div>`
   } else {
@@ -367,6 +487,15 @@ ${opts.exporter ? `<script src="${ASSET_BASE}html-to-image.js"></script>` : ''}
   for (const el of document.querySelectorAll("[data-fit]")) {
     const max = +el.dataset.fit; let fs = parseFloat(getComputedStyle(el).fontSize);
     while ((el.scrollHeight > max || el.scrollWidth > el.clientWidth + 2) && fs > 20) { fs -= 2; el.style.fontSize = fs + "px"; }
+  }
+  // New layouts: shrink the whole column together until it fits, headline first.
+  for (const el of document.querySelectorAll("[data-box]")) {
+    const h = el.querySelector("h1"); const over = () => el.scrollHeight > el.clientHeight + 1 || (h && h.scrollWidth > h.clientWidth + 2);
+    let fs = h ? parseFloat(getComputedStyle(h).fontSize) : 0; const min = fs * 0.62;
+    while (h && over() && fs > min) { fs -= 2; h.style.fontSize = fs + "px"; }
+    let z = 1;
+    while (over() && z > 0.6) { z -= 0.03; for (const c of el.children) if (c.tagName !== "H1" && !c.classList.contains("grow")) c.style.zoom = z; }
+    while (h && over() && fs > 26) { fs -= 2; h.style.fontSize = fs + "px"; }
   }
   for (const el of document.querySelectorAll("[data-below]")) {
     let floor = 0;

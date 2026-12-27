@@ -2,13 +2,14 @@
 
 // Full-screen editor for a code-built post: every word, the layout, colour, photo, icons and size,
 // with a live preview. Saving redraws the post in the browser (no AI image cost).
+import { createPortal } from 'react-dom'
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { CATEGORY_LIST, type FormatId } from '@/lib/social/brand'
 import { readFileAsDataURL, shrink } from '@/lib/social/clientImage'
-import { postToDesign } from '@/lib/social/design/fromPost'
+import { PHOTO_FOCUS, postToDesign } from '@/lib/social/design/fromPost'
 import { renderDesign } from '@/lib/social/design/render'
 import {
-  designHtml, emptyFields, FORMAT_SIZE, ICON_NAMES, PHOTO_LIBRARY, photoUrl, TEMPLATES,
+  designHtml, emptyFields, FORMAT_SIZE, ICON_NAMES, isWide, PHOTO_LIBRARY, photoUrl, TEMPLATES,
   type DesignFields, type DesignFormat, type DesignLang, type DesignSpec,
 } from '@/lib/social/design/templates'
 import { useDesk, type Job } from './store'
@@ -78,10 +79,29 @@ export default function DesignEditor({ job, onClose }: { job: Job; onClose: () =
     setErr('')
     try {
       const r = await post<{ fields: DesignFields; template?: DesignSpec['template']; photo?: string }>({ mode: 'edit', fields: f, instruction: ask, template: spec.template, photo: spec.photo })
-      setSpec((s) => ({ ...s, [lang]: r.fields, ...(r.template ? { template: r.template } : {}), ...(r.photo ? { photo: r.photo, focus: '50% 40%', cutout: false } : {}) }))
+      setSpec((s) => ({ ...s, [lang]: r.fields, ...(r.template ? { template: r.template } : {}), ...(r.photo ? { photo: r.photo, focus: PHOTO_FOCUS[r.photo] || '50% 40%', cutout: false } : {}) }))
       setAsk('')
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'That change didn’t work')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  /** A new photo of this post's own scene (uses OpenAI credit, so only when asked for). */
+  async function aiPhoto() {
+    const scene = job.post?.scene?.trim()
+    if (!scene) return setErr('This post has no photo idea saved. Pick or upload a photo.')
+    setBusy('photo')
+    setErr('')
+    try {
+      const prompt = `Candid documentary photograph for a Canadian services company. Scene: ${scene}. The people are South Asian (Sri Lankan Tamil or Indian) Canadians with natural, unposed expressions, looking at each other or at what they are doing. Shot on a 35mm lens in soft natural light with real skin texture and true colours. Choose the real place this scene would happen in; avoid a boardroom table and a skyline window unless the scene needs them. Faces in the middle of the frame with space around them. No text, letters, signs, logos, watermarks or brand names anywhere.`
+      const res = await fetch('/api/image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt }) })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data.image) throw new Error(data.error || 'The photo didn’t come through')
+      setS({ photo: await shrink(data.image, 1400), focus: '50% 40%', cutout: false })
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'The photo didn’t come through')
     } finally {
       setBusy('')
     }
@@ -149,7 +169,8 @@ export default function DesignEditor({ job, onClose }: { job: Job; onClose: () =
     </div>
   )
 
-  return (
+  // On the page body, so the top bar never covers the editor.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex flex-col bg-paper text-ink lg:flex-row">
       <aside className="order-2 w-full overflow-y-auto border-r border-rule bg-paper px-5 pb-10 pt-5 lg:order-1 lg:h-full lg:w-[440px]">
         <div className="flex items-start justify-between gap-3">
@@ -197,13 +218,14 @@ export default function DesignEditor({ job, onClose }: { job: Job; onClose: () =
         <span className="label mt-5">Photo</span>
         <div className="grid grid-cols-4 gap-1.5">
           {PHOTO_LIBRARY.map((p) => (
-            <button key={p.id} title={p.label} onClick={() => setS({ photo: p.id, cutout: false, focus: '50% 40%' })} className={`aspect-square overflow-hidden rounded-lg border-2 ${spec.photo === p.id ? 'border-ink' : 'border-transparent'}`}>
+            <button key={p.id} title={p.label} onClick={() => setS({ photo: p.id, cutout: false, focus: PHOTO_FOCUS[p.id] || '50% 40%' })} className={`aspect-square overflow-hidden rounded-lg border-2 ${spec.photo === p.id ? 'border-ink' : 'border-transparent'}`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={photoUrl(p.id)} alt={p.label} className="h-full w-full object-cover" loading="lazy" />
             </button>
           ))}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-[13px]">
+          <button onClick={aiPhoto} disabled={!!busy} title="Uses OpenAI credit" className="btn-line px-3 py-1.5">{busy === 'photo' ? 'Making a photo…' : 'New AI photo'}</button>
           <button onClick={() => fileRef.current?.click()} className="btn-line px-3 py-1.5">Upload a photo</button>
           <button onClick={() => setS({ photo: '' })} className="btn-line px-3 py-1.5">No photo</button>
           <label className="flex items-center gap-1.5"><input type="checkbox" checked={spec.cutout} onChange={(e) => setS({ cutout: e.target.checked })} /> Cut-out person (transparent PNG)</label>
@@ -229,7 +251,7 @@ export default function DesignEditor({ job, onClose }: { job: Job; onClose: () =
             <textarea value={f.sub} onChange={(e) => setF({ sub: e.target.value })} rows={2} className="input" />
           </>
         )}
-        {(spec.template === 'hero' || spec.template === 'cta') && <div className="mt-4">{list('chips', 3, 'Chips')}</div>}
+        {(spec.template === 'hero' || spec.template === 'cta' || isWide(spec.template)) && <div className="mt-4">{list('chips', 3, 'Chips')}</div>}
         {spec.template === 'list' && <div className="mt-4">{list('items', 5, 'Points')}</div>}
         {spec.template === 'cards' && (
           <div className="mt-4">
@@ -273,7 +295,8 @@ export default function DesignEditor({ job, onClose }: { job: Job; onClose: () =
           </div>
         </div>
       </section>
-    </div>
+    </div>,
+    document.body
   )
 }
 

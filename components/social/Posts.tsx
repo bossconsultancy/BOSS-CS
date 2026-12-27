@@ -87,7 +87,8 @@ function Carousel({ slides, onEdit }: { slides: Job[]; onEdit: (j: Job) => void 
 type Deck = { index: number; slides: Job[]; go: (i: number) => void }
 
 function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: Deck }) {
-  const { refine, removeJob, notify, makeTamil } = useDesk()
+  const { refine, removeJob, notify, makeTamil, newLook } = useDesk()
+  const [looking, setLooking] = useState(false)
   const [text, setText] = useState('')
   const [sched, setSched] = useState<SheetStart | null>(null)
   const f = FORMATS[job.format]
@@ -140,7 +141,7 @@ function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: 
       <div className="group relative overflow-hidden rounded-[18px] bg-night2 ring-1 ring-white/10" style={{ aspectRatio: `${f.w} / ${f.h}` }}>
         {deck && (
           <>
-            <div className="absolute left-3 top-3 z-20 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur">
+            <div className="absolute right-14 top-[18px] z-20 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur">
               {deck.index + 1} / {deck.slides.length}
             </div>
             {deck.index > 0 && (
@@ -149,11 +150,6 @@ function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: 
             {deck.index < deck.slides.length - 1 && (
               <button onClick={() => deck.go(deck.index + 1)} aria-label="Next slide" className="absolute right-3 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-xl text-white backdrop-blur hover:bg-black/75">&rsaquo;</button>
             )}
-            <div className="absolute inset-x-0 bottom-3 z-20 flex justify-center gap-1.5">
-              {deck.slides.map((s, n) => (
-                <button key={s.id} onClick={() => deck.go(n)} aria-label={`Slide ${n + 1}`} className={`h-2 rounded-full transition-all ${n === deck.index ? 'w-6 bg-white' : 'w-2 bg-white/45'}`} />
-              ))}
-            </div>
           </>
         )}
         <button
@@ -237,6 +233,9 @@ function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: 
             )}
             {(deck ? ready : true) && (
               <button onClick={openSchedule} className="rounded-full bg-[#4f7a95] px-2.5 py-0.5 font-semibold text-white hover:bg-[#5e8cab]">Schedule</button>
+            )}
+            {job.post && (
+              <button disabled={looking} onClick={() => { setLooking(true); newLook(job).finally(() => setLooking(false)) }} className="rounded-full bg-white/10 px-2.5 py-0.5 font-semibold text-white hover:bg-white/20 disabled:opacity-60">{looking ? 'Changing…' : 'New look'}</button>
             )}
             <button onClick={copyCaption} className="hover:text-white">Copy caption</button>
             <button onClick={onEdit} className="rounded-full bg-white/10 px-2.5 py-0.5 font-semibold text-white hover:bg-white/20">Edit design</button>

@@ -1,19 +1,27 @@
 // Turns the AI's words for a post (PostContent) into a design (DesignSpec) for the code-built templates.
 import { CATEGORIES, type CategoryId } from '../brand'
 import type { PostContent } from '../post'
-import { emptyFields, type DesignFields, type DesignSpec, type DesignTemplate } from './templates'
+import { emptyFields, statOf, type DesignFields, type DesignSpec, type DesignTemplate } from './templates'
 
-/** Good photos for each department, in order of preference. */
-export const DEPT_PHOTOS: Record<CategoryId, { photo: string; focus: string }[]> = {
-  immigration: [{ photo: 'family-consultation', focus: '60% 40%' }, { photo: 'woman-signing-canada-flag', focus: '30% 40%' }, { photo: 'advisor-man-woman-desk', focus: '50% 35%' }],
-  education: [{ photo: 'advisor-young-man-laptop', focus: '72% 50%' }, { photo: 'team-meeting-whiteboard', focus: '60% 40%' }, { photo: 'advisor-showing-plan', focus: '55% 40%' }],
-  employment: [{ photo: 'advisor-young-man-laptop', focus: '72% 50%' }, { photo: 'team-of-four-standing', focus: '50% 22%' }, { photo: 'handshake-team-portrait', focus: '50% 40%' }],
-  legal: [{ photo: 'legal-consult-law-books', focus: '40% 40%' }, { photo: 'woman-signing-canada-flag', focus: '30% 40%' }, { photo: 'advisor-man-woman-desk', focus: '50% 35%' }],
-  accounting: [{ photo: 'accounting-calculator-team', focus: '50% 40%' }, { photo: 'advisor-tablet-chart', focus: '40% 40%' }, { photo: 'man-laptop-dashboard', focus: '40% 40%' }],
-  investment: [{ photo: 'advisor-tablet-chart', focus: '40% 40%' }, { photo: 'family-consultation', focus: '60% 40%' }, { photo: 'advisor-showing-plan', focus: '55% 40%' }],
-  business: [{ photo: 'team-meeting-whiteboard', focus: '60% 40%' }, { photo: 'business-meeting-portrait', focus: '50% 40%' }, { photo: 'advisor-showing-plan', focus: '55% 40%' }],
-  technology: [{ photo: 'man-showing-phone-app', focus: '35% 45%' }, { photo: 'man-laptop-dashboard', focus: '40% 40%' }, { photo: 'team-meeting-whiteboard', focus: '60% 40%' }],
-  travel: [{ photo: 'travel-planning-family', focus: '45% 45%' }, { photo: 'family-consultation', focus: '60% 40%' }, { photo: 'team-of-four-standing', focus: '50% 22%' }],
+/** Where to crop each library photo so a face stays in view. */
+export const PHOTO_FOCUS: Record<string, string> = {
+  'family-consultation': '42% 40%', 'woman-signing-canada-flag': '36% 40%', 'advisor-man-woman-desk': '20% 35%', 'advisor-young-man-laptop': '42% 40%',
+  'team-meeting-whiteboard': '72% 40%', 'advisor-showing-plan': '62% 35%', 'team-of-four-standing': '38% 22%', 'handshake-team-portrait': '50% 40%',
+  'legal-consult-law-books': '30% 40%', 'accounting-calculator-team': '26% 40%', 'advisor-tablet-chart': '16% 40%', 'man-laptop-dashboard': '30% 40%',
+  'business-meeting-portrait': '45% 40%', 'man-showing-phone-app': '32% 45%', 'travel-planning-family': '52% 40%', 'real-estate-house-plans': '48% 40%',
+}
+
+/** Photos that suit each department, best first. */
+export const DEPT_PHOTOS: Record<CategoryId, string[]> = {
+  immigration: ['family-consultation', 'woman-signing-canada-flag', 'advisor-man-woman-desk', 'handshake-team-portrait', 'travel-planning-family'],
+  education: ['advisor-young-man-laptop', 'team-meeting-whiteboard', 'team-of-four-standing', 'man-laptop-dashboard', 'advisor-showing-plan'],
+  employment: ['team-of-four-standing', 'handshake-team-portrait', 'advisor-young-man-laptop', 'business-meeting-portrait', 'team-meeting-whiteboard'],
+  legal: ['legal-consult-law-books', 'woman-signing-canada-flag', 'advisor-man-woman-desk', 'handshake-team-portrait'],
+  accounting: ['accounting-calculator-team', 'advisor-tablet-chart', 'man-laptop-dashboard', 'advisor-man-woman-desk'],
+  investment: ['advisor-tablet-chart', 'real-estate-house-plans', 'family-consultation', 'advisor-showing-plan', 'man-laptop-dashboard'],
+  business: ['business-meeting-portrait', 'team-meeting-whiteboard', 'handshake-team-portrait', 'man-laptop-dashboard', 'advisor-showing-plan'],
+  technology: ['man-showing-phone-app', 'man-laptop-dashboard', 'team-meeting-whiteboard', 'advisor-tablet-chart'],
+  travel: ['travel-planning-family', 'family-consultation', 'team-of-four-standing', 'man-showing-phone-app'],
 }
 
 const DEPT_ICONS: Record<CategoryId, string[]> = {
@@ -42,7 +50,11 @@ export function sentenceCase(s: string): string {
     .replace(/\n/g, ' ')
     .split(/(\s+)/)
     .map((w) => {
-      if (/^\s+$/.test(w) || !/[A-Za-z]/.test(w)) return w
+      if (/^\s+$/.test(w)) return w
+      if (!/[A-Za-z]/.test(w)) {
+        if (/\d/.test(w)) first = false
+        return w
+      }
       const core = w.replace(/[^A-Za-z0-9/]/g, '')
       let out: string
       if (KEEP_CAPS.has(core)) out = w
@@ -69,14 +81,34 @@ function markAccent(headline: string, accent: string[]): string {
   return headline
 }
 
-function pickTemplate(post: PostContent, slide: number, total: number): DesignTemplate {
-  if (total > 1) {
-    if (slide === 1) return 'hero'
-    if (slide === total && total > 2) return 'cta'
-    return post.points.length >= 4 ? 'cards' : 'list'
-  }
-  if (post.news && post.points.length >= 4) return 'cards'
-  return 'hero'
+/** Layouts a single post, or the first slide of a carousel, can take. */
+const COVERS: DesignTemplate[] = ['full', 'poster', 'band', 'stat', 'panel', 'hero', 'brief']
+
+/** The one used longest ago (never used comes first, then the order given). `used` is newest first. */
+function freshest<T extends string>(options: T[], used: string[]): T {
+  const age = (o: T) => { const i = used.indexOf(o); return i < 0 ? Infinity : i }
+  return options.reduce((best, o) => (age(o) > age(best) ? o : best), options[0])
+}
+
+export interface Look { template: DesignTemplate; photo: string; focus: string }
+
+/** A layout and photo that differ from the posts made just before. */
+export function pickLook(post: PostContent, recent: { template: string; photo: string }[], opts: { slide?: number; total?: number; again?: boolean } = {}): Look {
+  const slide = opts.slide ?? 1
+  const total = opts.total ?? 1
+  const fields = postFields(post)
+  const covers = COVERS.filter((t) => (t !== 'stat' || statOf(fields)) && (t !== 'brief' || fields.chips.length >= 2))
+  const used = recent.map((r) => r.template)
+  // Four points or more only fit in these two, so no fact is dropped.
+  const many = post.points.length >= 4 && !(total > 1 && slide === 1)
+  let template: DesignTemplate
+  if (total > 1 && slide === total && total > 2 && !opts.again) template = 'cta'
+  else if (many) template = opts.again || total === 1 ? freshest<DesignTemplate>(['cards', 'list'], used) : 'cards'
+  else if (total > 1 && slide > 1 && !opts.again) template = 'list'
+  else template = freshest(covers, used)
+  // Layouts without a photo keep one ready in case the layout is changed, but it doesn't count as used.
+  const photo = freshest(DEPT_PHOTOS[post.category] || DEPT_PHOTOS.employment, recent.filter((r) => r.template !== 'stat' && r.template !== 'brief').map((r) => r.photo))
+  return { template, photo, focus: PHOTO_FOCUS[photo] || '50% 40%' }
 }
 
 export function postFields(post: PostContent): DesignFields {
@@ -102,18 +134,15 @@ export function postFields(post: PostContent): DesignFields {
 }
 
 /** A full design for one post (or one slide of a carousel). */
-export function postToDesign(post: PostContent, opts: { slide?: number; total?: number; variation?: number; tamil?: boolean } = {}): DesignSpec {
-  const slide = opts.slide ?? 1
-  const total = opts.total ?? 1
+export function postToDesign(post: PostContent, opts: { slide?: number; total?: number; variation?: number; tamil?: boolean; recent?: { template: string; photo: string }[] } = {}): DesignSpec {
   const cat = post.category
-  const photos = DEPT_PHOTOS[cat] || DEPT_PHOTOS.employment
-  const pick = photos[((opts.variation ?? 0) + slide - 1) % photos.length]
+  const look = pickLook(post, opts.recent ?? [], opts)
   const fields = postFields(post)
   return {
-    template: pickTemplate(post, slide, total),
+    template: look.template,
     color: CATEGORIES[cat]?.primary || '#304656',
-    photo: pick.photo,
-    focus: pick.focus,
+    photo: look.photo,
+    focus: look.focus,
     cutout: false,
     icons: DEPT_ICONS[cat] || ['check', 'star', 'doc', 'people'],
     en: fields,
