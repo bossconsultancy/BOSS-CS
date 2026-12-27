@@ -79,6 +79,8 @@ export interface AccountStatus {
   problem?: string
   /** Settings missing on the server (Vercel environment variables). */
   missing?: string[]
+  /** Connected at zernio.com rather than by signing in here. */
+  via?: 'zernio'
 }
 
 export interface ScheduleState {

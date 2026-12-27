@@ -5,6 +5,7 @@ import { blobReady, deleteMedia, loadQueue, ScheduleError, updateQueue } from '@
 import { instagramStatus } from '@/lib/schedule/instagram'
 import { facebookStatus } from '@/lib/schedule/facebook'
 import { youtubeStatus } from '@/lib/schedule/youtube'
+import { zernioOn, zernioStatus } from '@/lib/schedule/zernio'
 import { tiktokStatus } from '@/lib/schedule/tiktok'
 import type { MediaFile, Platform, PostOptions, ScheduleItem, ScheduleState, Target } from '@/lib/schedule/types'
 
@@ -19,13 +20,17 @@ function notReady() {
   return NextResponse.json({ error: 'Storage isn’t set up (Vercel Blob).', setup: true }, { status: 503 })
 }
 
+// Zernio is the way that works for everyone; the direct sign-ins stay for apps that passed their audit.
+const youtubeState = () => (zernioOn() || !process.env.GOOGLE_CLIENT_ID ? zernioStatus('youtube') : youtubeStatus())
+const tiktokState = () => (zernioOn() || !process.env.TIKTOK_CLIENT_KEY ? zernioStatus('tiktok') : tiktokStatus())
+
 /** Everything on the calendar, plus which accounts are connected. */
 export async function GET(req: NextRequest) {
   const denied = requireKey(req)
   if (denied) return denied
   if (!blobReady()) return notReady()
   try {
-    const [{ items }, instagram, facebook, youtube, tiktok] = await Promise.all([loadQueue(), instagramStatus(), facebookStatus(), youtubeStatus(), tiktokStatus()])
+    const [{ items }, instagram, facebook, youtube, tiktok] = await Promise.all([loadQueue(), instagramStatus(), facebookStatus(), youtubeState(), tiktokState()])
     const state: ScheduleState = { items: items.sort((a, b) => a.when - b.when), accounts: { instagram, facebook, youtube, tiktok } }
     return NextResponse.json(state)
   } catch (e) {
@@ -119,7 +124,7 @@ export async function POST(req: NextRequest) {
           count: media.length,
           hasVideo,
           draft: body.draft === true ? true : undefined,
-          options: cleanOptions(body.options, targets.instagram?.as || targets.facebook?.as),
+          options: cleanOptions(body.options, targets.instagram?.as || targets.facebook?.as || kind()),
           thumb: typeof body.thumb === 'string' && body.thumb.startsWith('data:image/') && body.thumb.length < 80_000 ? body.thumb : undefined,
           targets,
         }

@@ -5,6 +5,7 @@ import { stepInstagram } from './instagram'
 import { stepFacebook } from './facebook'
 import { stepYoutube } from './youtube'
 import { stepTiktok } from './tiktok'
+import { stepZernio, zernioOn } from './zernio'
 
 // One timer tick: find what's due, claim it (so two ticks never post the same thing),
 // do the work, and write the result back. Drafts are never due.
@@ -21,7 +22,7 @@ const ORDER: Record<Auto, number> = { instagram: 0, facebook: 1, youtube: 2, tik
 /** Still marked "working" with no lock and nothing to resume: the site stopped halfway through. */
 function interrupted(p: Platform, t: Target, now: number): boolean {
   if (t.state !== 'working' || (t.lockUntil && t.lockUntil > now)) return false
-  return p === 'youtube' || p === 'tiktok' || (p === 'facebook' && !t.containers?.length)
+  return p !== 'instagram' && p !== 'phone' && !t.containers?.length
 }
 
 function due(item: ScheduleItem, p: Platform, t: Target, now: number): boolean {
@@ -34,6 +35,7 @@ function due(item: ScheduleItem, p: Platform, t: Target, now: number): boolean {
     if (item.targets.instagram && item.targets.instagram.state !== 'done') return false
     return time && (t.state === 'waiting' || (t.state === 'working' && Boolean(t.containers?.length)))
   }
+  if ((p === 'youtube' || p === 'tiktok') && (zernioOn() || t.containers?.length)) return time && (t.state === 'waiting' || (t.state === 'working' && Boolean(t.containers?.length)))
   if (p === 'youtube') return t.state === 'waiting' && item.when - now <= YOUTUBE_EARLY_MS
   if (p === 'tiktok') return t.state === 'waiting' && time
   return false
@@ -113,8 +115,10 @@ export async function runDue(budgetMs = 200_000): Promise<{ checked: number; wor
     const { item, target } = claimed
     let error: string | undefined
     try {
-      if (job.platform === 'instagram' || job.platform === 'facebook') {
-        const step = job.platform === 'instagram' ? stepInstagram : stepFacebook
+      const p = job.platform
+      const relay = (p === 'youtube' || p === 'tiktok') && (zernioOn() || Boolean(target.containers?.length))
+      if (p === 'instagram' || p === 'facebook' || relay) {
+        const step = p === 'instagram' ? stepInstagram : p === 'facebook' ? stepFacebook : (it: ScheduleItem, t: Target) => stepZernio(p as 'youtube' | 'tiktok', it, t)
         // Keep stepping while there's time: send the files, wait for processing, publish.
         while (!posted(target) && Date.now() - started < budgetMs) {
           const before = JSON.stringify(target)
@@ -137,8 +141,8 @@ export async function runDue(budgetMs = 200_000): Promise<{ checked: number; wor
       if (error) {
         t.state = 'failed'
         t.error = error
-      } else if (t.state === 'working' && (job.platform === 'youtube' || job.platform === 'tiktok')) t.state = 'done'
-      // Instagram or Facebook still processing: stays 'working' and the next tick carries on.
+      } else if (t.state === 'working' && (job.platform === 'youtube' || job.platform === 'tiktok') && !t.containers?.length) t.state = 'done'
+      // Still processing: stays 'working' and the next tick carries on.
       it.updated = Date.now()
     })
     worked.push({ id: job.id, platform: job.platform, result: error ? `failed: ${error}` : target.state })

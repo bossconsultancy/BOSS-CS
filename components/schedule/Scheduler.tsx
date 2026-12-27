@@ -291,7 +291,7 @@ export default function Scheduler() {
         )}
       </div>
 
-      {sheet && <ScheduleSheet start={sheet} connected={{ youtube: state?.accounts.youtube.ready, tiktok: state?.accounts.tiktok.ready }} onClose={() => setSheet(null)} onDone={async (it) => {
+      {sheet && <ScheduleSheet start={sheet} connected={{ youtube: state?.accounts.youtube.ready, tiktok: state?.accounts.tiktok.ready, inbox: state?.accounts.tiktok.via !== 'zernio' }} onClose={() => setSheet(null)} onDone={async (it) => {
             const now = !it.draft && it.when <= Date.now() + 1000
             await refresh()
             notify(it.draft ? 'Draft saved' : now ? 'Posting now. Keep this page open.' : 'Scheduled')
@@ -460,7 +460,7 @@ function Accounts({ accounts }: { accounts: ScheduleState['accounts'] }) {
   const [info, setInfo] = useState<Exclude<Platform, 'phone'> | null>(null)
   const list = (['instagram', 'facebook', 'youtube', 'tiktok'] as const).map((p) => [p, accounts[p]] as [Exclude<Platform, 'phone'>, AccountStatus])
   const a = info ? accounts[info] : null
-  const signIn = info === 'youtube' || info === 'tiktok'
+  const signIn = (info === 'youtube' || info === 'tiktok') && a?.via !== 'zernio'
   return (
     <section>
       <div className="flex flex-wrap gap-2">
@@ -475,6 +475,11 @@ function Accounts({ accounts }: { accounts: ScheduleState['accounts'] }) {
       {info && a && (
         <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-rule bg-white px-4 py-3 text-[14px] text-ink2">
           <span className="min-w-0 flex-1 break-words">{a.ready ? a.name : a.missing?.length ? `Add in Vercel: ${a.missing.join(', ')}` : a.problem || 'Not connected'}</span>
+          {a.via === 'zernio' && !a.ready && !a.missing?.length && (
+            <a href="https://zernio.com/dashboard" target="_blank" rel="noreferrer" className="btn-line px-3.5 py-1.5 text-[13px]">
+              Open Zernio
+            </a>
+          )}
           {signIn && !a.missing?.length && (
             <a href={`/api/schedule/connect/${info}?key=${encodeURIComponent(getKey())}`} className="btn-line px-3.5 py-1.5 text-[13px]">
               {a.ready ? 'Reconnect' : 'Connect'}

@@ -41,7 +41,7 @@ function defaultTime() {
   return d.getTime()
 }
 
-export default function ScheduleSheet({ start, connected, onClose, onDone }: { start?: SheetStart; /** Video places that are signed in; the others aren't offered. */ connected?: { youtube?: boolean; tiktok?: boolean }; onClose: () => void; onDone?: (item: ScheduleItem) => void }) {
+export default function ScheduleSheet({ start, connected, onClose, onDone }: { start?: SheetStart; /** Video places that are signed in; the others aren't offered. */ connected?: { youtube?: boolean; tiktok?: boolean; /** TikTok only accepts drafts here. */ inbox?: boolean }; onClose: () => void; onDone?: (item: ScheduleItem) => void }) {
   const [files, setFiles] = useState<File[]>(start?.files || [])
   const [title, setTitle] = useState(start?.title || '')
   const [caption, setCaption] = useState(start?.caption || '')
@@ -130,7 +130,13 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
     if (!hasVideo) {
       setYt(false)
       setTt(false)
-    } else if (files.length === 1) setIgAs((a) => (a === 'story' ? a : 'reel'))
+    } else if (files.length === 1) {
+      setIgAs((a) => (a === 'story' ? a : 'reel'))
+      setYt(Boolean(connected?.youtube))
+      setTt(Boolean(connected?.tiktok))
+    }
+    // Only when a video is added or removed, so a box someone unticked stays unticked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasVideo, files.length])
 
   useEffect(() => {
@@ -329,7 +335,7 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
               </div>
             )}
             {hasVideo && connected?.youtube && <Check on={yt} set={setYt} label="YouTube Shorts" />}
-            {hasVideo && connected?.tiktok && <Check on={tt} set={setTt} label="TikTok" hint="Lands in your TikTok inbox to finish there" />}
+            {hasVideo && connected?.tiktok && <Check on={tt} set={setTt} label="TikTok" hint={connected.inbox ? 'Lands in your TikTok inbox to finish there' : undefined} />}
             <Check on={phone} set={setPhone} label="Post from my phone" hint="Reminds you here, with Save and Copy caption buttons" />
           </div>
         </div>

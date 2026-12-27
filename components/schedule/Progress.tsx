@@ -13,6 +13,7 @@ function stepOf(p: Platform, t: Target, item: ScheduleItem): Step {
   if (t.state === 'sent') return { at: 3, text: 'Sent' }
   if (t.state === 'working') return t.containers?.length ? { at: 2, text: `${PLATFORM_NAME[p]} is processing it` } : { at: 1, text: 'Sending' }
   if (p === 'facebook' && ig && ig.state !== 'done') return { at: 0, text: ig.state === 'failed' ? 'On hold until Instagram works' : 'Next, after Instagram' }
+  if (Object.entries(item.targets).some(([o, x]) => o !== p && x?.state === 'working')) return { at: 0, text: 'Waiting its turn' }
   return { at: 0, text: 'Starting' }
 }
 
