@@ -65,16 +65,19 @@ export async function completeJson(system: string, user: string): Promise<string
   throw new Error('No text model configured')
 }
 
-/** For work that needs judgement (choosing news, writing from an article): the site's main text model. */
+/** Choosing news and writing from an article. The code reads, filters and fact-checks for free, so a small, cheap model is enough.
+ *  OPENAI_NEWS_MODEL picks another one. */
 export async function careful(system: string, user: string): Promise<string> {
   if (textProvider() !== 'openai') return completeJson(system, user)
   const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
-  const models = [process.env.OPENAI_NEWS_MODEL, process.env.OPENAI_TEXT_MODEL, 'gpt-5.6', 'gpt-4.1-mini'].filter((m, i, a): m is string => Boolean(m) && a.indexOf(m) === i)
+  const models = [process.env.OPENAI_NEWS_MODEL, 'gpt-5.6-luna', 'gpt-4.1-mini', 'gpt-4o-mini'].filter((m, i, a): m is string => Boolean(m) && a.indexOf(m) === i)
   for (const model of models) {
     try {
       const r = await client.chat.completions.create({
         model,
         response_format: { type: 'json_object' },
+        max_completion_tokens: 8000, // a ceiling on what one call can cost
+        ...(/^gpt-5/.test(model) ? { reasoning_effort: 'low' as const } : {}),
         messages: [
           { role: 'system', content: system },
           { role: 'user', content: user },

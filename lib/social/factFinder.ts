@@ -5,7 +5,7 @@ import OpenAI from 'openai'
 // (who, what, how much, how long, conditions, steps, dates) even when the original article can't be read.
 // OpenAI Responses API + web search ≈ 2–3 cents per story. Falls back to the notes we already have.
 
-const MODELS = (process.env.OPENAI_RESEARCH_MODEL || 'gpt-4.1-mini,gpt-4o-mini').split(',').map((m) => m.trim()).filter(Boolean)
+const MODELS = (process.env.OPENAI_RESEARCH_MODEL || 'gpt-5.6-luna,gpt-4.1-mini,gpt-4o-mini').split(',').map((m) => m.trim()).filter(Boolean)
 
 const INSTRUCTIONS = `You are a fact researcher for a Toronto consultancy's social media team (audience: newcomers, Tamil/South Asian families, students, small businesses in the GTA).
 Search the web and gather everything useful and interesting about the news story given, so a designer can build an informative post from it. Prefer official sources (government, IRCC, CRA, embassies, tourism boards) and major news outlets.
@@ -25,7 +25,8 @@ export async function researchStory(topic: string, notes: string): Promise<strin
           instructions: INSTRUCTIONS,
           input,
           tools: [{ type: tool }],
-          max_output_tokens: 1600,
+          max_output_tokens: 3000,
+          ...(/^gpt-5/.test(model) ? { reasoning: { effort: 'low' } } : {}),
         } as unknown as Parameters<typeof client.responses.create>[0])) as unknown as { output_text?: string }
         const text = (res.output_text || '').trim()
         if (text) return text

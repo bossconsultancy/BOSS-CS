@@ -138,7 +138,7 @@ export async function POST(request: NextRequest) {
         if (r.title && /^The news in this article/.test(topic)) title = r.title
       }
       // A long article is enough by itself; a thin one is filled in from the web (about 2 to 3 cents).
-      const facts = article.length < 3500 ? await researchStory(title, `${notes}\n${article}`).catch(() => '') : ''
+      const facts = article.length < 1500 ? await researchStory(title, `${notes}\n${article}`).catch(() => '') : ''
       if (article.length + facts.length < 300) {
         return NextResponse.json({ error: 'Couldn’t open that story, so there are no facts to write from. Paste its text in “News to post”.' }, { status: 422 })
       }

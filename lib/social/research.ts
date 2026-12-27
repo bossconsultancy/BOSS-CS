@@ -1,4 +1,5 @@
 import 'server-only'
+import { unstable_cache } from 'next/cache'
 import { CATEGORIES, CategoryId, isCategoryId } from './brand'
 import { Idea, Source } from './ideas'
 import { alike, bing, departmentNews, NewsItem, shortDate } from './news'
@@ -108,14 +109,14 @@ async function readAll(news: NewsItem[], ms = 40_000): Promise<Read[]> {
 }
 
 async function pickIdeas(dept: CategoryId, count = 4, opts: { more?: boolean; exclude?: string[] } = {}): Promise<Idea[]> {
-  const news = await departmentNews(dept, { ...opts, max: 10 })
+  const news = await departmentNews(dept, { ...opts, max: 9 })
   if (!news.length) return []
   const read = (await readAll(news)).sort((a, b) => Number(b.text.length > 500) - Number(a.text.length > 500))
   if (!textProvider()) return fallbackIdeas(dept, read, count)
 
   const c = CATEGORIES[dept]
   const list = read
-    .map((n, i) => `### ${i + 1}. ${n.title}\n${n.publisher || 'unknown source'}${n.date ? `, ${shortDate(n.date)}` : ''}\n${n.text.length > 500 ? n.text.slice(0, 2600) : `HEADLINE ONLY. ${n.snippet}`}`)
+    .map((n, i) => `### ${i + 1}. ${n.title}\n${n.publisher || 'unknown source'}${n.date ? `, ${shortDate(n.date)}` : ''}\n${n.text.length > 500 ? n.text.slice(0, 2000) : `HEADLINE ONLY. ${n.snippet}`}`)
     .join('\n\n')
   const user = `Today is ${todayToronto()}. Department: ${c.name}.${FOCUS[dept] ? `\nFocus: ${FOCUS[dept]}` : ''}
 Choose up to ${count}.
@@ -185,6 +186,24 @@ export function parseDepartments(v: unknown): CategoryId[] {
   return Array.from(new Set(v.filter(isCategoryId))).slice(0, 9)
 }
 
+const NOTHING = 'no strong stories'
+
 export async function researchDepartment(dept: CategoryId, count = 4, opts: { more?: boolean; exclude?: string[] } = {}): Promise<Idea[]> {
-  return pickIdeas(dept, count, opts)
+  if (opts.more) return pickIdeas(dept, count, opts)
+  // One scan serves the whole team for 3 hours. An empty result isn't kept, so the next click tries again.
+  const scan = unstable_cache(
+    async () => {
+      const ideas = await pickIdeas(dept, count)
+      if (!ideas.length) throw new Error(NOTHING)
+      return ideas
+    },
+    ['department-news-1', dept, String(count)],
+    { revalidate: 3 * 3600 }
+  )
+  try {
+    return await scan()
+  } catch (e) {
+    if (e instanceof Error && e.message === NOTHING) return []
+    throw e
+  }
 }
