@@ -1,6 +1,6 @@
 import 'server-only'
 import type { AccountStatus, ScheduleItem, Target } from './types'
-import { graph } from './instagram'
+import { findPage, graph, type MetaPage as Page } from './instagram'
 import { mediaBytes, mediaLink } from './store'
 
 // "Share to Facebook". Instagram's own switch only works for posts made inside the Instagram app,
@@ -8,35 +8,6 @@ import { mediaBytes, mediaLink } from './store'
 // It uses the same META_ACCESS_TOKEN as Instagram; the token needs the pages_manage_posts permission.
 
 const UPLOAD = process.env.META_GRAPH_BASE || 'https://rupload.facebook.com'
-
-interface Page {
-  id: string
-  name: string
-  token: string
-}
-let known: { for: string; page: Page } | null = null
-
-/** The Page to post to. Works with a Page token, or a user / system-user token that manages the Page. */
-async function findPage(): Promise<Page> {
-  const token = process.env.META_ACCESS_TOKEN || ''
-  if (known?.for === token) return known.page
-  let page: Page | undefined
-  try {
-    // "category" only exists on Pages, so this fails for a user token.
-    const me = await graph<{ id: string; name: string; category?: string }>('me', { fields: 'id,name,category' })
-    if (me.category) page = { id: me.id, name: me.name, token }
-  } catch {
-    // not a Page token: look through the Pages it manages
-  }
-  if (!page) {
-    const list = await graph<{ data?: { id: string; name: string; access_token?: string; instagram_business_account?: { id: string } }[] }>('me/accounts', { fields: 'id,name,access_token,instagram_business_account', limit: '100' })
-    const hit = list.data?.find((p) => p.instagram_business_account?.id === process.env.IG_USER_ID)
-    if (hit?.access_token) page = { id: hit.id, name: hit.name, token: hit.access_token }
-  }
-  if (!page) throw new Error('Couldn’t find the Facebook Page linked to this Instagram account.')
-  known = { for: token, page }
-  return page
-}
 
 export async function facebookStatus(): Promise<AccountStatus> {
   if (!process.env.META_ACCESS_TOKEN) return { ready: false, missing: ['META_ACCESS_TOKEN'] }

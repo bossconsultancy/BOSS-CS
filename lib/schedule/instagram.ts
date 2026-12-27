@@ -3,15 +3,15 @@ import type { AccountStatus, ScheduleItem, Target } from './types'
 import { mediaLink } from './store'
 
 // Instagram Graph API (Instagram API with Facebook Login).
-//   META_ACCESS_TOKEN  a Page access token for the BOSS Facebook Page (long-lived ones don't expire)
-//   IG_USER_ID         the Instagram professional account id linked to that Page
+//   META_ACCESS_TOKEN  a system-user token (or Page token) for the BOSS Facebook Page
+//   IG_USER_ID         optional: only needed if the token can see more than one Instagram account
 // Publishing is two steps: create a "container" (Instagram downloads the file), wait until it's
 // FINISHED, then publish it. Carousels make one container per slide plus one for the carousel.
 
 const VERSION = process.env.META_GRAPH_VERSION || 'v24.0'
 export const GRAPH_BASE = `${process.env.META_GRAPH_BASE || 'https://graph.facebook.com'}/${VERSION}`
 
-const env = () => ({ token: process.env.META_ACCESS_TOKEN || '', ig: process.env.IG_USER_ID || '' })
+const env = () => ({ token: process.env.META_ACCESS_TOKEN || '' })
 
 export async function graph<T = Record<string, unknown>>(path: string, params: Record<string, string | boolean | undefined> = {}, method: 'GET' | 'POST' = 'GET', token = env().token): Promise<T> {
   const body = new URLSearchParams()
@@ -27,11 +27,52 @@ export async function graph<T = Record<string, unknown>>(path: string, params: R
   return json
 }
 
-export async function instagramStatus(): Promise<AccountStatus> {
-  const { token, ig } = env()
-  const missing = [!token && 'META_ACCESS_TOKEN', !ig && 'IG_USER_ID'].filter(Boolean) as string[]
-  if (missing.length) return { ready: false, missing }
+export interface MetaPage {
+  id: string
+  name: string
+  token: string
+  ig?: string
+}
+let known: { key: string; page: MetaPage } | null = null
+
+/** The Facebook Page behind the token, and the Instagram account linked to it. */
+export async function findPage(): Promise<MetaPage> {
+  const { token } = env()
+  const want = process.env.IG_USER_ID || ''
+  const key = `${token}|${want}`
+  if (known?.key === key) return known.page
+  type Row = { id: string; name: string; category?: string; access_token?: string; instagram_business_account?: { id: string } }
+  let page: MetaPage | undefined
   try {
+    // "category" only exists on Pages, so this fails for a system-user or personal token.
+    const me = await graph<Row>('me', { fields: 'id,name,category,instagram_business_account' })
+    if (me.category) page = { id: me.id, name: me.name, token, ig: want || me.instagram_business_account?.id }
+  } catch {
+    // not a Page token: look through the Pages it manages
+  }
+  if (!page) {
+    const { data = [] } = await graph<{ data?: Row[] }>('me/accounts', { fields: 'id,name,access_token,instagram_business_account', limit: '100' })
+    if (!data.length) throw new Error('This key can’t see any Facebook Page. In Meta, assign the Page to the system user, then make a new key.')
+    const linked = data.filter((p) => p.instagram_business_account && (!want || p.instagram_business_account.id === want))
+    if (!linked.length) throw new Error(`No Instagram account found on ${data.map((p) => p.name).join(', ')}. Check it’s linked to the Page and assigned to the system user.`)
+    if (linked.length > 1) throw new Error(`This key sees several Instagram accounts. Add IG_USER_ID in Vercel: ${linked.map((p) => `${p.name} = ${p.instagram_business_account!.id}`).join(', ')}`)
+    const hit = linked[0]
+    page = { id: hit.id, name: hit.name, token: hit.access_token || token, ig: hit.instagram_business_account!.id }
+  }
+  known = { key, page }
+  return page
+}
+
+async function igId(): Promise<string> {
+  const id = process.env.IG_USER_ID || (await findPage()).ig
+  if (!id) throw new Error('No Instagram account is linked to this Facebook Page.')
+  return id
+}
+
+export async function instagramStatus(): Promise<AccountStatus> {
+  if (!env().token) return { ready: false, missing: ['META_ACCESS_TOKEN'] }
+  try {
+    const ig = await igId()
     const me = await graph<{ username?: string }>(ig, { fields: 'username' })
     return { ready: true, name: me.username ? `@${me.username}` : 'Connected' }
   } catch (e) {
@@ -51,7 +92,7 @@ async function containerState(id: string) {
  * Steps: create containers → wait for FINISHED → (carousel container → wait) → publish.
  */
 export async function stepInstagram(item: ScheduleItem, t: Target): Promise<void> {
-  const { ig } = env()
+  const ig = await igId()
   const as = t.as || (item.media[0]?.type === 'video' ? 'reel' : 'post')
   const media = item.media.slice(0, 10)
   if (!media.length) throw new Error('Nothing to post.')
