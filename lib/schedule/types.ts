@@ -68,9 +68,19 @@ export interface ScheduleItem {
   /** A draft sits on the calendar but never goes out until someone presses Approve. */
   draft?: boolean
   options?: PostOptions
+  /** Instagram account id it goes out on (and its Facebook Page). Older items have none: the main account. */
+  account?: string
+  /** Its @name, when it isn't the main account. */
+  accountName?: string
   /** Small preview picture (data URL) for the calendar. */
   thumb?: string
   targets: Partial<Record<Platform, Target>>
+}
+
+export interface InstagramAccount {
+  id: string
+  username: string
+  main: boolean
 }
 
 export interface AccountStatus {
@@ -81,6 +91,8 @@ export interface AccountStatus {
   missing?: string[]
   /** Connected at zernio.com rather than by signing in here. */
   via?: 'zernio'
+  /** Instagram: every account the site can post to, the main one first. */
+  accounts?: InstagramAccount[]
 }
 
 export interface ScheduleState {

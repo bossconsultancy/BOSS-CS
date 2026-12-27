@@ -1,7 +1,7 @@
 'use client'
 
 import { uploadPresigned } from '@vercel/blob/client'
-import type { MediaFile, Platform, ScheduleItem, ScheduleState, Target } from '@/lib/schedule/types'
+import type { InstagramAccount, MediaFile, Platform, ScheduleItem, ScheduleState, Target } from '@/lib/schedule/types'
 
 const KEY = 'boss.schedule.key'
 
@@ -43,6 +43,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const loadSchedule = () => call<ScheduleState>('/api/schedule')
+export const loadAccounts = () => call<{ accounts: InstagramAccount[] }>('/api/schedule/accounts').then((r) => r.accounts)
 export const runNow = () => call<{ worked: { id: string; platform: string; result: string }[] }>('/api/schedule/run', { method: 'POST' })
 export const action = <T = { item: ScheduleItem }>(body: Record<string, unknown>) => call<T>('/api/schedule', { method: 'POST', body: JSON.stringify(body) })
 export const mediaUrl = (path: string) => call<{ url: string }>(`/api/schedule/media?path=${encodeURIComponent(path)}`).then((r) => r.url)

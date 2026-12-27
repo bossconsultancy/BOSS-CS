@@ -1,6 +1,6 @@
 import 'server-only'
 import OpenAI from 'openai'
-import { BRAND } from '@/lib/social/brand'
+import { BRAND, CATEGORIES, isCategoryId, type CategoryId } from '@/lib/social/brand'
 import { TAMIL_STYLE } from '@/lib/social/tamil'
 
 // Writes the title, caption and hashtags for an uploaded photo, carousel or reel.
@@ -14,6 +14,8 @@ export interface Written {
   caption: string
   /** One plain description per picture, in order (photos only). */
   alts?: string[]
+  /** The department it's about, to suggest an account. */
+  department?: CategoryId
 }
 
 const SYSTEM = `You write Instagram and Facebook captions for ${BRAND.name}, a consultancy in Scarborough, Ontario. Departments: immigration, education, employment, legal documents, accounting and tax, investment, business support, technology, travel.
@@ -36,13 +38,15 @@ STYLE
 - Plain words, short lines, a blank line between parts. At most 2 emoji. No dashes used as punctuation. No hashtags inside the caption.
 - title: 3 to 7 plain English words naming the post, for the calendar and YouTube.
 - hashtags: 5 to 7, without #, specific to the topic and to Canada or the GTA. Include BOSSConsultancy.
-- alts: one plain English sentence per picture, in order, describing it for someone who can't see it, including its main words.`
+- alts: one plain English sentence per picture, in order, describing it for someone who can't see it, including its main words.
+- department: the one BOSS department the post is about, or general if it's about BOSS as a whole or more than one.`
 
 const SCHEMA = (lang: CaptionLang) => {
   const props: Record<string, unknown> = { title: { type: 'string' } }
   if (lang !== 'ta') props.english = { type: 'string' }
   if (lang !== 'en') props.tamil = { type: 'string' }
   props.alts = { type: 'array', items: { type: 'string' } }
+  props.department = { type: 'string', enum: [...Object.keys(CATEGORIES), 'general'] }
   props.hashtags = { type: 'array', items: { type: 'string' } }
   return { type: 'object', properties: props, required: Object.keys(props), additionalProperties: false }
 }
@@ -71,12 +75,12 @@ export function tidy(text: string): string {
     .trim()
 }
 
-export function assemble(raw: { title?: string; english?: string; tamil?: string; hashtags?: string[]; alts?: string[] }, lang: CaptionLang): Written {
+export function assemble(raw: { title?: string; english?: string; tamil?: string; hashtags?: string[]; alts?: string[]; department?: string }, lang: CaptionLang): Written {
   const parts = [lang !== 'ta' && raw.english, lang !== 'en' && raw.tamil].filter((s): s is string => Boolean(s)).map(tidy)
   const tags = [...new Set(['BOSSConsultancy', ...(raw.hashtags || [])].map((t) => t.replace(/[^\p{L}\p{M}\p{N}_]/gu, '')).filter((t) => t && !BANNED.test(t) && !/osap|studentloan/i.test(t)))].slice(0, 7)
   const end = `📞 ${BRAND.phone}\n🌐 ${BRAND.website.toLowerCase()}\n\n${tags.map((t) => `#${t}`).join(' ')}`
   const body = parts.join('\n\n').slice(0, 2190 - end.length)
-  return { title: tidy(raw.title || '').replace(/\n/g, ' ').slice(0, 100), caption: `${body}\n\n${end}`, alts: (raw.alts || []).map((a) => String(a).slice(0, 900)) }
+  return { title: tidy(raw.title || '').replace(/\n/g, ' ').slice(0, 100), caption: `${body}\n\n${end}`, alts: (raw.alts || []).map((a) => String(a).slice(0, 900)), department: isCategoryId(raw.department) ? raw.department : undefined }
 }
 
 export async function writeCaption(o: { images: string[]; audio?: File; video: boolean; lang: CaptionLang; hint?: string }): Promise<Written> {

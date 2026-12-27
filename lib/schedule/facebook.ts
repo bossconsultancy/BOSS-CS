@@ -1,6 +1,6 @@
 import 'server-only'
 import type { AccountStatus, ScheduleItem, Target } from './types'
-import { addNote, findPage, graph, tokenProblem, type MetaPage as Page } from './instagram'
+import { addNote, findPage, findPages, graph, tokenProblem, type MetaPage as Page } from './instagram'
 import { mediaBytes, mediaLink } from './store'
 
 // "Share to Facebook". Instagram's own switch only works for posts made inside the Instagram app,
@@ -14,7 +14,7 @@ export async function facebookStatus(): Promise<AccountStatus> {
   const wrong = tokenProblem()
   if (wrong) return { ready: false, problem: wrong }
   try {
-    return { ready: true, name: (await findPage()).name }
+    return { ready: true, name: (await findPages()).map((p) => p.name).join(', ') }
   } catch (e) {
     return { ready: false, problem: e instanceof Error ? e.message : 'Could not reach Facebook' }
   }
@@ -57,7 +57,7 @@ type Phase = { status?: string; error?: { message?: string } }
 
 /** Moves one Facebook share forward. A reel needs a few calls while Facebook processes it; the rest finish in one. */
 export async function stepFacebook(item: ScheduleItem, t: Target): Promise<void> {
-  const page = await findPage()
+  const page = await findPage(item.account)
   const media = item.media.slice(0, 10)
   if (!media.length) throw new Error('Nothing to post.')
   const as = t.as || (media[0].type === 'video' ? 'reel' : 'post')

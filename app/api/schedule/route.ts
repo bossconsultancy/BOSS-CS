@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { randomBytes } from 'crypto'
 import { requireKey } from '@/lib/schedule/auth'
 import { blobReady, deleteMedia, loadQueue, ScheduleError, updateQueue } from '@/lib/schedule/store'
-import { instagramStatus } from '@/lib/schedule/instagram'
+import { instagramAccounts, instagramStatus } from '@/lib/schedule/instagram'
 import { facebookStatus } from '@/lib/schedule/facebook'
 import { youtubeStatus } from '@/lib/schedule/youtube'
 import { zernioOn, zernioStatus } from '@/lib/schedule/zernio'
@@ -45,6 +45,7 @@ interface CreateBody {
   media?: MediaFile[]
   thumb?: string
   draft?: boolean
+  account?: string
   options?: PostOptions
   targets?: { instagram?: { as?: Target['as'] }; facebook?: { as?: Target['as'] }; youtube?: { title?: string; privacy?: Target['privacy'] }; tiktok?: object; phone?: object }
 }
@@ -113,6 +114,19 @@ export async function POST(req: NextRequest) {
         }
         if (t.phone) targets.phone = { state: 'waiting' }
         if (!Object.keys(targets).length) throw new ScheduleError('Choose where to post.', 400)
+        // Fix the account now, so the post can't end up on another one later.
+        let account: string | undefined
+        let accountName: string | undefined
+        if (targets.instagram || targets.facebook) {
+          const all = await instagramAccounts().catch((e) => {
+            if (body.account) throw e
+            return []
+          })
+          const pick = body.account ? all.find((a) => a.id === body.account) : all[0]
+          if (body.account && !pick) throw new ScheduleError('The site can’t post to that Instagram account. Refresh the page and choose again.', 400)
+          account = pick?.id
+          accountName = pick && !pick.main ? pick.username : undefined
+        }
         const item: ScheduleItem = {
           id: randomBytes(8).toString('hex'),
           created: Date.now(),
@@ -123,6 +137,8 @@ export async function POST(req: NextRequest) {
           media,
           count: media.length,
           hasVideo,
+          account,
+          accountName,
           draft: body.draft === true ? true : undefined,
           options: cleanOptions(body.options, targets.instagram?.as || targets.facebook?.as || kind()),
           thumb: typeof body.thumb === 'string' && body.thumb.startsWith('data:image/') && body.thumb.length < 80_000 ? body.thumb : undefined,

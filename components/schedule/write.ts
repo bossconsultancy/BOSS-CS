@@ -1,5 +1,6 @@
 'use client'
 
+import type { CategoryId } from '@/lib/social/brand'
 import { getKey } from './client'
 
 export type CaptionLang = 'en' | 'ta' | 'both'
@@ -88,7 +89,7 @@ async function sound(file: File): Promise<Blob | null> {
   }
 }
 
-export async function writeCaption(files: File[], lang: CaptionLang, hint: string): Promise<{ title: string; caption: string; alts: string[] }> {
+export async function writeCaption(files: File[], lang: CaptionLang, hint: string): Promise<{ title: string; caption: string; alts: string[]; department?: CategoryId }> {
   const video = files[0]?.type.startsWith('video/')
   const form = new FormData()
   form.set('lang', lang)
@@ -105,7 +106,7 @@ export async function writeCaption(files: File[], lang: CaptionLang, hint: strin
     }
   }
   const res = await fetch('/api/schedule/caption', { method: 'POST', headers: { 'x-schedule-key': getKey() }, body: form })
-  const j = (await res.json().catch(() => ({}))) as { title?: string; caption?: string; alts?: string[]; error?: string }
+  const j = (await res.json().catch(() => ({}))) as { title?: string; caption?: string; alts?: string[]; department?: CategoryId; error?: string }
   if (!res.ok || !j.caption) throw new Error(j.error || 'Couldn’t write the caption. Try again.')
-  return { title: j.title || '', caption: j.caption, alts: j.alts || [] }
+  return { title: j.title || '', caption: j.caption, alts: j.alts || [], department: j.department }
 }

@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Sparkles } from 'lucide-react'
-import type { Platform, PostOptions, ScheduleItem, Target } from '@/lib/schedule/types'
-import { action, ApiError, getKey, makeThumb, newId, setKey, uploadMedia, videoSeconds } from './client'
+import type { InstagramAccount, Platform, PostOptions, ScheduleItem, Target } from '@/lib/schedule/types'
+import { ACCOUNT_COLOUR, DEPARTMENT_ACCOUNT, MAIN_ACCOUNT } from '@/lib/schedule/accounts'
+import { CATEGORIES, type CategoryId } from '@/lib/social/brand'
+import { action, ApiError, getKey, loadAccounts, makeThumb, newId, setKey, uploadMedia, videoSeconds } from './client'
 import MoreOptions from './MoreOptions'
 import { writeCaption, type CaptionLang } from './write'
 
@@ -25,6 +27,8 @@ export interface SheetStart {
   story?: boolean
   /** Post time to start with (a day picked on the calendar). */
   when?: number
+  /** What the post is about, to suggest an account. */
+  department?: CategoryId
 }
 
 function pad(n: number) {
@@ -42,7 +46,7 @@ function defaultTime() {
   return d.getTime()
 }
 
-export default function ScheduleSheet({ start, connected, onClose, onDone }: { start?: SheetStart; /** Video places that are signed in; the others aren't offered. */ connected?: { youtube?: boolean; tiktok?: boolean; /** TikTok only accepts drafts here. */ inbox?: boolean }; onClose: () => void; onDone?: (item: ScheduleItem) => void }) {
+export default function ScheduleSheet({ start, accounts: given, connected, onClose, onDone }: { start?: SheetStart; /** Instagram accounts, if the page already knows them. */ accounts?: InstagramAccount[]; /** Video places that are signed in; the others aren't offered. */ connected?: { youtube?: boolean; tiktok?: boolean; /** TikTok only accepts drafts here. */ inbox?: boolean }; onClose: () => void; onDone?: (item: ScheduleItem) => void }) {
   const [files, setFiles] = useState<File[]>(start?.files || [])
   const [title, setTitle] = useState(start?.title || '')
   const [caption, setCaption] = useState(start?.caption || '')
@@ -65,6 +69,24 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
   const [writing, setWriting] = useState(false)
   const [options, setOptions] = useState<PostOptions>({})
   const [now, setNow] = useState(false)
+  const [accounts, setAccounts] = useState<InstagramAccount[]>(given || [])
+  const [accountId, setAccountId] = useState('')
+  const [about, setAbout] = useState<CategoryId | undefined>(start?.department)
+  const account = accounts.find((a) => a.id === accountId) || accounts[0]
+  const suited = accounts.find((a) => about && a.username === DEPARTMENT_ACCOUNT[about])
+  useEffect(() => {
+    if (!given && getKey()) loadAccounts().then(setAccounts, () => {})
+  }, [given])
+
+  /** Department posts stay on that department: TikTok and YouTube belong to BOSS as a whole. */
+  function pickAccount(a: InstagramAccount) {
+    setAccountId(a.id)
+    setOptions((o) => ({ ...o, collaborators: o.collaborators?.filter((n) => n !== a.username) }))
+    if (hasVideo) {
+      setYt(a.main && Boolean(connected?.youtube))
+      setTt(a.main && Boolean(connected?.tiktok))
+    }
+  }
   const alts = useRef(new Map<File, string>())
   const [undo, setUndo] = useState<{ title: string; caption: string } | null>(null)
   const run = useRef(0)
@@ -100,6 +122,7 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
       const r = await writeCaption(list, l, hint)
       if (mine !== run.current) return
       if (!list[0].type.startsWith('video/')) list.forEach((f, i) => r.alts[i] && alts.current.set(f, r.alts[i]))
+      setAbout(r.department)
       const now = typed.current
       if (now.caption !== before.caption) return // typed meanwhile: keep theirs
       const aiTitle = byAi.current.title
@@ -144,8 +167,8 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
       setTt(false)
     } else if (files.length === 1) {
       setIgAs((a) => (a === 'story' ? a : 'reel'))
-      setYt(Boolean(connected?.youtube))
-      setTt(Boolean(connected?.tiktok))
+      setYt(Boolean(connected?.youtube) && account?.main !== false)
+      setTt(Boolean(connected?.tiktok) && account?.main !== false)
     }
     // Only when a video is added or removed, so a box someone unticked stays unticked.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -199,7 +222,7 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
       if (yt) targets.youtube = { title: title || caption.split('\n')[0].slice(0, 90), privacy: 'public' }
       if (tt) targets.tiktok = {}
       if (phone) targets.phone = {}
-      const { item } = await action({ action: 'create', title: title || caption.split('\n')[0].slice(0, 80) || 'Untitled post', when: ms, caption, media, thumb, draft, options, targets })
+      const { item } = await action({ action: 'create', title: title || caption.split('\n')[0].slice(0, 80) || 'Untitled post', when: ms, caption, media, thumb, draft, account: ig ? account?.id : undefined, options, targets })
       onDone?.(item)
       onClose()
     } catch (e) {
@@ -331,6 +354,22 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
           <span className="label">Where</span>
           <div className="grid gap-2">
             <Check on={ig} set={setIg} label="Instagram" />
+            {ig && accounts.length > 1 && (
+              <div className="ml-10" role="radiogroup" aria-label="Instagram account">
+                <div className="flex flex-wrap gap-1.5">
+                  {accounts.map((a) => (
+                    <button key={a.id} type="button" role="radio" aria-checked={a.id === account?.id} onClick={() => pickAccount(a)} className={`chip ${a.id === account?.id ? 'chip-on' : ''}`}>
+                      <span className="h-2.5 w-2.5 rounded-full ring-1 ring-white/70" style={{ background: ACCOUNT_COLOUR[a.username] || '#667085' }} />@{a.username}
+                    </button>
+                  ))}
+                </div>
+                {about && suited && suited.id !== account?.id && (
+                  <button type="button" onClick={() => pickAccount(suited)} className="mt-2 text-[13px] font-semibold text-ink2 underline">
+                    Looks like {CATEGORIES[about].short}. Post on @{suited.username} instead?
+                  </button>
+                )}
+              </div>
+            )}
             {ig && (
               <div className="ml-10 flex flex-wrap items-center gap-2">
                 {(hasVideo && files.length === 1 ? (['reel', 'story'] as const) : files.length > 1 ? (['post'] as const) : (['post', 'story'] as const)).map((a) => (
@@ -352,7 +391,7 @@ export default function ScheduleSheet({ start, connected, onClose, onDone }: { s
           </div>
         </div>
 
-        {ig && <MoreOptions kind={igAs} file={hasVideo ? files[0] : undefined} seconds={seconds} value={options} onChange={setOptions} />}
+        {ig && <MoreOptions kind={igAs} account={account?.username || MAIN_ACCOUNT} file={hasVideo ? files[0] : undefined} seconds={seconds} value={options} onChange={setOptions} />}
 
         {needKey && (
           <div className="mt-5">

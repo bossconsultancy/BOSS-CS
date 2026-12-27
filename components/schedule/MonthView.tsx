@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import type { Platform, ScheduleItem } from '@/lib/schedule/types'
 import { PLATFORM_NAME } from '@/lib/schedule/types'
+import { ACCOUNT_COLOUR } from '@/lib/schedule/accounts'
 
 const monthFmt = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' })
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -123,7 +124,8 @@ export default function MonthView({ items, onOpen, onNew, onMove }: { items: Sch
                         draggable={movable(it)}
                         onDragStart={(e) => e.dataTransfer.setData('text/plain', it.id)}
                         onClick={() => onOpen(it.id)}
-                        title={`${it.title}\n${l.name}`}
+                        title={`${it.title}${it.accountName ? `\n@${it.accountName}` : ''}\n${l.name}`}
+                        style={it.accountName ? { borderLeft: `4px solid ${ACCOUNT_COLOUR[it.accountName] || '#667085'}` } : undefined}
                         className={`flex w-full min-w-0 items-center gap-1.5 rounded-lg border p-1 text-left hover:shadow-md ${l.cls}`}
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}

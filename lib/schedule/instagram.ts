@@ -1,10 +1,11 @@
 import 'server-only'
-import type { AccountStatus, ScheduleItem, Target } from './types'
+import type { AccountStatus, InstagramAccount, ScheduleItem, Target } from './types'
 import { mediaLink } from './store'
+import { BOSS_ACCOUNTS, MAIN_ACCOUNT } from './accounts'
 
 // Instagram Graph API (Instagram API with Facebook Login).
 //   META_ACCESS_TOKEN  a system-user token (or Page token) for the BOSS Facebook Page
-//   IG_USER_ID         optional: only needed if the token can see more than one Instagram account
+//   IG_USER_ID         optional: which account is the main one (otherwise @bossconsultancy)
 // Publishing is two steps: create a "container" (Instagram downloads the file), wait until it's
 // FINISHED, then publish it. Carousels make one container per slide plus one for the carousel.
 
@@ -43,42 +44,60 @@ export interface MetaPage {
   id: string
   name: string
   token: string
+  /** The Instagram account linked to this Page. */
   ig?: string
+  username?: string
 }
-let known: { key: string; page: MetaPage } | null = null
+let known: { key: string; at: number; pages: MetaPage[] } | null = null
 
-/** The Facebook Page behind the token, and the Instagram account linked to it. */
-export async function findPage(): Promise<MetaPage> {
+/**
+ * Every Facebook Page the key can post to that has an Instagram account, the main BOSS one first.
+ * Remembered for a minute only, so an account that was just assigned in Meta shows up by itself.
+ */
+export async function findPages(): Promise<MetaPage[]> {
   const { token } = env()
-  const want = process.env.IG_USER_ID || ''
-  const key = `${token}|${want}`
-  if (known?.key === key) return known.page
-  type Row = { id: string; name: string; category?: string; access_token?: string; instagram_business_account?: { id: string } }
-  let page: MetaPage | undefined
+  if (known?.key === token && Date.now() - known.at < 60_000) return known.pages
+  type Row = { id: string; name: string; category?: string; access_token?: string; instagram_business_account?: { id: string; username?: string } }
+  const fields = 'id,name,instagram_business_account{id,username}'
+  const page = (r: Row): MetaPage => ({ id: r.id, name: r.name, token: r.access_token || token, ig: r.instagram_business_account?.id, username: r.instagram_business_account?.username })
+  let pages: MetaPage[] = []
   try {
     // "category" only exists on Pages, so this fails for a system-user or personal token.
-    const me = await graph<Row>('me', { fields: 'id,name,category,instagram_business_account' })
-    if (me.category) page = { id: me.id, name: me.name, token, ig: want || me.instagram_business_account?.id }
+    const me = await graph<Row>('me', { fields: `${fields},category` })
+    if (me.category) pages = [page(me)]
   } catch {
     // not a Page token: look through the Pages it manages
   }
-  if (!page) {
-    const { data = [] } = await graph<{ data?: Row[] }>('me/accounts', { fields: 'id,name,access_token,instagram_business_account', limit: '100' })
+  if (!pages.length) {
+    const { data = [] } = await graph<{ data?: Row[] }>('me/accounts', { fields: `${fields},access_token`, limit: '100' })
     if (!data.length) throw new Error('This key can’t see any Facebook Page. In Meta, assign the Page to the system user, then make a new key.')
-    const linked = data.filter((p) => p.instagram_business_account && (!want || p.instagram_business_account.id === want))
-    if (!linked.length) throw new Error(`No Instagram account found on ${data.map((p) => p.name).join(', ')}. Check it’s linked to the Page and assigned to the system user.`)
-    if (linked.length > 1) throw new Error(`This key sees several Instagram accounts. Add IG_USER_ID in Vercel: ${linked.map((p) => `${p.name} = ${p.instagram_business_account!.id}`).join(', ')}`)
-    const hit = linked[0]
-    page = { id: hit.id, name: hit.name, token: hit.access_token || token, ig: hit.instagram_business_account!.id }
+    pages = data.filter((p) => p.instagram_business_account).map(page)
+    if (!pages.length) throw new Error(`No Instagram account found on ${data.map((p) => p.name).join(', ')}. Check it’s linked to the Page and assigned to the system user.`)
   }
-  known = { key, page }
-  return page
+  const first = (p: MetaPage) => (process.env.IG_USER_ID ? p.ig === process.env.IG_USER_ID.trim() : p.username === MAIN_ACCOUNT)
+  const rank = (p: MetaPage) => (first(p) ? -1 : (BOSS_ACCOUNTS.indexOf(p.username || '') + 99) % 99)
+  pages.sort((a, b) => rank(a) - rank(b))
+  known = { key: token, at: Date.now(), pages }
+  return pages
 }
 
-async function igId(): Promise<string> {
-  const id = process.env.IG_USER_ID || (await findPage()).ig
+/** The Page to post to: the one behind this Instagram account, or the main one. */
+export async function findPage(account?: string): Promise<MetaPage> {
+  const pages = await findPages()
+  if (!account) return pages[0]
+  const hit = pages.find((p) => p.ig === account)
+  if (!hit) throw new Error('The site can’t post to this account any more. In Meta, check it’s still assigned to the BOSS Scheduler system user.')
+  return hit
+}
+
+async function igId(account?: string): Promise<string> {
+  const id = (await findPage(account)).ig
   if (!id) throw new Error('No Instagram account is linked to this Facebook Page.')
   return id
+}
+
+export async function instagramAccounts(): Promise<InstagramAccount[]> {
+  return (await findPages()).filter((p) => p.ig).map((p, i) => ({ id: p.ig!, username: p.username || p.name, main: i === 0 }))
 }
 
 export async function instagramStatus(): Promise<AccountStatus> {
@@ -86,9 +105,9 @@ export async function instagramStatus(): Promise<AccountStatus> {
   const wrong = tokenProblem()
   if (wrong) return { ready: false, problem: wrong }
   try {
-    const ig = await igId()
-    const me = await graph<{ username?: string }>(ig, { fields: 'username' })
-    return { ready: true, name: me.username ? `@${me.username}` : 'Connected' }
+    const accounts = await instagramAccounts()
+    if (!accounts.length) throw new Error('No Instagram account is linked to this Facebook Page.')
+    return { ready: true, name: accounts.map((a) => `@${a.username}`).join(', '), accounts }
   } catch (e) {
     return { ready: false, problem: e instanceof Error ? e.message : 'Could not reach Instagram' }
   }
@@ -99,8 +118,8 @@ export const addNote = (t: Target, text: string) => {
 }
 
 /** The Page's own place id, if its address is filled in. Without one the post goes out with no location. */
-async function officeLocation(t: Target): Promise<string | undefined> {
-  const page = await findPage()
+async function officeLocation(t: Target, account?: string): Promise<string | undefined> {
+  const page = await findPage(account)
   const p = await graph<{ location?: { latitude?: number } }>(page.id, { fields: 'location' }, 'GET', page.token).catch(() => null)
   if (p?.location?.latitude) return page.id
   addNote(t, 'No location: add the office address to the Facebook Page.')
@@ -118,7 +137,7 @@ async function containerState(id: string) {
  * Steps: create containers → wait for FINISHED → (carousel container → wait) → publish.
  */
 export async function stepInstagram(item: ScheduleItem, t: Target): Promise<void> {
-  const ig = await igId()
+  const ig = await igId(item.account)
   const as = t.as || (item.media[0]?.type === 'video' ? 'reel' : 'post')
   const media = item.media.slice(0, 10)
   if (!media.length) throw new Error('Nothing to post.')
@@ -129,7 +148,7 @@ export async function stepInstagram(item: ScheduleItem, t: Target): Promise<void
   const tagged = (video: boolean) => (o.tags?.length ? { user_tags: JSON.stringify(o.tags.map((username, i) => (video ? { username } : { username, x: +((i + 1) / (o.tags!.length + 1)).toFixed(2), y: 0.85 }))) } : {})
   const shared = async () => ({
     ...(o.collaborators?.length ? { collaborators: JSON.stringify(o.collaborators) } : {}),
-    ...(o.location ? { location_id: await officeLocation(t) } : {}),
+    ...(o.location ? { location_id: await officeLocation(t, item.account) } : {}),
     ...ai,
   })
 

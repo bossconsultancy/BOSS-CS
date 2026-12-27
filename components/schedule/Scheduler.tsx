@@ -186,7 +186,7 @@ export default function Scheduler() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-3">
                     <h2 className="truncate font-display text-[17px] font-semibold">
-                      {going ? 'Posting' : Object.values(it.targets).some((t) => t?.state === 'failed') ? 'Needs a look' : 'Posted'}: {it.title}
+                      {going ? 'Posting' : Object.values(it.targets).some((t) => t?.state === 'failed') ? 'Needs a look' : 'Posted'}{it.accountName && ` on @${it.accountName}`}: {it.title}
                     </h2>
                     {!going && (
                       <button onClick={() => setHidden((h) => new Set(h).add(it.id))} aria-label="Hide" className="-mr-1 -mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-paper">
@@ -291,7 +291,7 @@ export default function Scheduler() {
         )}
       </div>
 
-      {sheet && <ScheduleSheet start={sheet} connected={{ youtube: state?.accounts.youtube.ready, tiktok: state?.accounts.tiktok.ready, inbox: state?.accounts.tiktok.via !== 'zernio' }} onClose={() => setSheet(null)} onDone={async (it) => {
+      {sheet && <ScheduleSheet start={sheet} accounts={state?.accounts.instagram.accounts} connected={{ youtube: state?.accounts.youtube.ready, tiktok: state?.accounts.tiktok.ready, inbox: state?.accounts.tiktok.via !== 'zernio' }} onClose={() => setSheet(null)} onDone={async (it) => {
             const now = !it.draft && it.when <= Date.now() + 1000
             await refresh()
             notify(it.draft ? 'Draft saved' : now ? 'Posting now. Keep this page open.' : 'Scheduled')
@@ -381,6 +381,7 @@ function Row({ item, onAction, notify, plain }: { plain?: boolean; item: Schedul
           <div className="font-semibold leading-snug">{item.title}</div>
           <div className="text-[14px] font-semibold text-ink2">{timeFmt.format(item.when)}</div>
         </div>
+        {item.accountName && <div className="mt-0.5 text-[13px] font-semibold text-ink2">@{item.accountName}</div>}
         {!editing && <p className={`mt-1 ${plain ? 'whitespace-pre-line max-h-[220px] overflow-y-auto' : 'line-clamp-2'} text-[13.5px] text-muted`}>{item.caption || 'No caption'}</p>}
 
         <div className="mt-2.5 flex flex-wrap gap-1.5">

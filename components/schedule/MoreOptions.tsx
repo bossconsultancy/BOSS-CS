@@ -3,9 +3,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import type { PostOptions, Target } from '@/lib/schedule/types'
+import { BOSS_ACCOUNTS } from '@/lib/schedule/accounts'
 
-/** BOSS department accounts, one tap away as collaborators. */
-const BOSS = ['immigrationboss', 'edubosscs', 'jobsbosscs', 'taxbosscs', 'travelbosscs', 'businessbosscs']
 const split = (s: string) => s.split(/[\s,]+/).map((n) => n.replace(/^@/, '').toLowerCase()).filter(Boolean)
 
 function Switch({ on, set, label, hint }: { on: boolean; set: (v: boolean) => void; label: string; hint?: string }) {
@@ -22,10 +21,11 @@ function Switch({ on, set, label, hint }: { on: boolean; set: (v: boolean) => vo
 }
 
 /** Extras Instagram accepts for this kind of post. Closed by default so the form stays short. */
-export default function MoreOptions({ kind, file, seconds, value, onChange }: { kind: Target['as']; file?: File; seconds: number; value: PostOptions; onChange: (o: PostOptions) => void }) {
+export default function MoreOptions({ kind, account, file, seconds, value, onChange }: { kind: Target['as']; /** @name it's posted on: it can't invite itself. */ account?: string; file?: File; seconds: number; value: PostOptions; onChange: (o: PostOptions) => void }) {
   const [open, setOpen] = useState(false)
   const [other, setOther] = useState('')
   const [tags, setTags] = useState('')
+  const BOSS = BOSS_ACCOUNTS.filter((n) => n !== account)
   const story = kind === 'story'
   const reel = kind === 'reel'
   const set = (p: Partial<PostOptions>) => onChange({ ...value, ...p })

@@ -119,6 +119,7 @@ function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: 
         title: (first?.headline || job.brief.label).replace(/\n/g, ' ').replace(/[{}\[\]]/g, ''),
         caption: `${job.post.caption}\n\n${job.post.hashtags.map((h) => `#${h}`).join(' ')}`.trim(),
         story: job.format === 'story',
+        department: first?.category,
       })
     } catch {
       notify('Couldn’t prepare the images')
