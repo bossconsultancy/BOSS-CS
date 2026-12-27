@@ -1,4 +1,8 @@
 import 'server-only'
+import { createHash } from 'crypto'
+import { existsSync, promises as fs, readFileSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import path from 'path'
 import { BlobPreconditionFailedError, del, get, issueSignedToken, presignUrl, put } from '@vercel/blob'
 import type { ScheduleItem } from './types'
 
@@ -9,7 +13,15 @@ import type { ScheduleItem } from './types'
 
 const QUEUE = 'schedule/queue.json'
 
-export const blobReady = () => Boolean(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID)
+// Local testing only (MOCK_CLOUD=1): a temp folder instead of Vercel Blob.
+const MOCK = process.env.MOCK_CLOUD === '1'
+const mockFile = (p: string) => path.join(process.env.TMPDIR || tmpdir(), 'boss-schedule', p)
+async function mockWrite(p: string, data: string) {
+  await fs.mkdir(path.dirname(mockFile(p)), { recursive: true })
+  await fs.writeFile(mockFile(p), data)
+}
+
+export const blobReady = () => MOCK || Boolean(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID)
 
 export class ScheduleError extends Error {
   status: number
@@ -20,6 +32,10 @@ export class ScheduleError extends Error {
 }
 
 async function readJson<T>(pathname: string): Promise<{ data: T; etag: string } | null> {
+  if (MOCK) {
+    const buf = await fs.readFile(mockFile(pathname)).catch(() => null)
+    return buf ? { data: JSON.parse(buf.toString()) as T, etag: createHash('md5').update(buf).digest('hex') } : null
+  }
   const r = await get(pathname, { access: 'private', useCache: false }).catch(() => null)
   if (!r || r.statusCode !== 200) return null
   return { data: JSON.parse(await new Response(r.stream).text()) as T, etag: r.blob.etag }
@@ -31,6 +47,14 @@ export async function loadQueue(): Promise<{ items: ScheduleItem[]; etag: string
 }
 
 async function saveQueue(items: ScheduleItem[], etag: string | null) {
+  if (MOCK) {
+    // Same rule as the real store: refuse the write if someone else wrote first.
+    await fs.mkdir(path.dirname(mockFile(QUEUE)), { recursive: true })
+    const now = existsSync(mockFile(QUEUE)) ? createHash('md5').update(readFileSync(mockFile(QUEUE))).digest('hex') : null
+    if (now !== etag) throw new Error('precondition failed')
+    writeFileSync(mockFile(QUEUE), JSON.stringify({ items }))
+    return
+  }
   await put(QUEUE, JSON.stringify({ items }), {
     access: 'private',
     contentType: 'application/json',
@@ -47,7 +71,9 @@ async function saveQueue(items: ScheduleItem[], etag: string | null) {
 export async function updateQueue<T>(change: (items: ScheduleItem[]) => T | Promise<T>): Promise<T> {
   for (let attempt = 0; attempt < 5; attempt++) {
     const { items, etag } = await loadQueue()
+    const before = JSON.stringify(items)
     const result = await change(items)
+    if (JSON.stringify(items) === before) return result // nothing changed: don't spend a write
     try {
       await saveQueue(items, etag)
       return result
@@ -64,12 +90,8 @@ export async function updateQueue<T>(change: (items: ScheduleItem[]) => T | Prom
 export async function deleteMedia(paths: string[]) {
   if (!paths.length) return
   try {
-    const urls: string[] = []
-    for (const p of paths) {
-      const r = await get(p, { access: 'private' }).catch(() => null)
-      if (r?.blob?.url) urls.push(r.blob.url)
-    }
-    if (urls.length) await del(urls)
+    if (MOCK) await Promise.all(paths.map((p) => fs.rm(mockFile(p), { force: true })))
+    else await del(paths)
   } catch {
     // ignore
   }
@@ -77,6 +99,7 @@ export async function deleteMedia(paths: string[]) {
 
 /** A temporary link to a private file, so Instagram (or your phone) can download it. */
 export async function mediaLink(pathname: string, minutes = 120): Promise<string> {
+  if (MOCK) return `https://files.example/${pathname}`
   const validUntil = Date.now() + minutes * 60_000
   const token = await issueSignedToken({ pathname, operations: ['get'], validUntil })
   const { presignedUrl } = await presignUrl(token, { operation: 'get', pathname, access: 'private', validUntil })
@@ -85,6 +108,7 @@ export async function mediaLink(pathname: string, minutes = 120): Promise<string
 
 /** The file itself (for uploading to YouTube and TikTok). */
 export async function mediaBytes(pathname: string): Promise<{ buf: Buffer; type: string }> {
+  if (MOCK) return { buf: await fs.readFile(mockFile(pathname)), type: 'video/mp4' }
   const r = await get(pathname, { access: 'private', useCache: false })
   if (!r || r.statusCode !== 200) throw new Error('The video file is missing from storage.')
   const buf = Buffer.from(await new Response(r.stream).arrayBuffer())
@@ -96,6 +120,7 @@ export async function loadSecret<T>(name: string): Promise<T | null> {
 }
 
 export async function saveSecret(name: string, data: unknown) {
+  if (MOCK) return mockWrite(`schedule/secrets/${name}.json`, JSON.stringify(data))
   await put(`schedule/secrets/${name}.json`, JSON.stringify(data), {
     access: 'private',
     contentType: 'application/json',

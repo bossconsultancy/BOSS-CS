@@ -1,4 +1,7 @@
 {
   "framework": "nextjs",
-  "crons": [{ "path": "/api/schedule/run", "schedule": "0 12 * * *" }]
+  "crons": [{ "path": "/api/schedule/run", "schedule": "0 12 * * *" }],
+  "schedules": {
+    "post-what-is-due": { "schedule": "*/15 * * * *", "path": "/api/schedule/run", "requestMethod": "GET" }
+  }
 }

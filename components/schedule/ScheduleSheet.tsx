@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Platform, ScheduleItem, Target } from '@/lib/schedule/types'
-import { action, ApiError, getKey, makeThumb, newId, setKey, uploadMedia } from './client'
+import { action, ApiError, getKey, makeThumb, newId, setKey, uploadMedia, videoSeconds } from './client'
 
 export interface SheetStart {
   title?: string
@@ -12,6 +12,8 @@ export interface SheetStart {
   files?: File[]
   /** Hint: this design is a 9:16 story. */
   story?: boolean
+  /** Post time to start with (a day picked on the calendar). */
+  when?: number
 }
 
 function pad(n: number) {
@@ -33,8 +35,10 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
   const [files, setFiles] = useState<File[]>(start?.files || [])
   const [title, setTitle] = useState(start?.title || '')
   const [caption, setCaption] = useState(start?.caption || '')
-  const [when, setWhen] = useState(localValue(defaultTime()))
+  const [when, setWhen] = useState(localValue(start?.when || defaultTime()))
   const [ig, setIg] = useState(true)
+  const [fb, setFb] = useState(true)
+  const [seconds, setSeconds] = useState(0)
   const [igAs, setIgAs] = useState<NonNullable<Target['as']>>(start?.story ? 'story' : 'post')
   const [yt, setYt] = useState(false)
   const [tt, setTt] = useState(false)
@@ -56,6 +60,19 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
     } else if (files.length === 1) setIgAs((a) => (a === 'story' ? a : 'reel'))
   }, [hasVideo, files.length])
 
+  useEffect(() => {
+    let live = true
+    setSeconds(0)
+    if (files.length === 1 && hasVideo) videoSeconds(files[0]).then((s) => live && setSeconds(s))
+    return () => {
+      live = false
+    }
+  }, [files, hasVideo])
+
+  const fbLimit = igAs === 'story' ? 60 : 90
+  const fbTooLong = hasVideo && seconds > fbLimit + 0.5
+  const shareFb = ig && fb && !fbTooLong
+
   function addFiles(list: FileList | null) {
     if (!list) return
     const picked = Array.from(list).filter((f) => /^(image\/(jpeg|png)|video\/(mp4|quicktime))$/.test(f.type))
@@ -64,7 +81,7 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
     setFiles((cur) => (picked.some((f) => f.type.startsWith('video/')) ? picked.slice(0, 1) : [...cur.filter((f) => !f.type.startsWith('video/')), ...picked].slice(0, 10)))
   }
 
-  async function submit() {
+  async function submit(draft = false) {
     setError(null)
     if (needKey) {
       if (!key.trim()) return setError('Type the scheduler password.')
@@ -83,10 +100,11 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
       const thumb = await makeThumb(files[0])
       const targets: Partial<Record<Platform, object>> = {}
       if (ig) targets.instagram = { as: igAs }
+      if (shareFb) targets.facebook = { as: igAs }
       if (yt) targets.youtube = { title: title || caption.split('\n')[0].slice(0, 90), privacy: 'public' }
       if (tt) targets.tiktok = {}
       if (phone) targets.phone = {}
-      const { item } = await action({ action: 'create', title: title || caption.split('\n')[0].slice(0, 80) || 'Untitled post', when: ms, caption, media, thumb, targets })
+      const { item } = await action({ action: 'create', title: title || caption.split('\n')[0].slice(0, 80) || 'Untitled post', when: ms, caption, media, thumb, draft, targets })
       onDone?.(item)
       onClose()
     } catch (e) {
@@ -100,12 +118,12 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
     }
   }
 
-  const Check = ({ on, set, label, hint, disabled }: { on: boolean; set: (v: boolean) => void; label: string; hint: string; disabled?: boolean }) => (
+  const Check = ({ on, set, label, hint, disabled }: { on: boolean; set: (v: boolean) => void; label: string; hint?: string; disabled?: boolean }) => (
     <label className={`flex cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-3 transition ${disabled ? 'cursor-not-allowed opacity-40' : on ? 'border-ink bg-paper' : 'border-rule hover:border-ink/50'}`}>
       <input type="checkbox" className="mt-1 h-4 w-4 accent-[#26394a]" checked={on && !disabled} disabled={disabled} onChange={(e) => set(e.target.checked)} />
       <span>
         <span className="block text-[15px] font-semibold text-ink">{label}</span>
-        <span className="block text-[13px] leading-snug text-muted">{hint}</span>
+        {hint && <span className="block text-[13px] leading-snug text-muted">{hint}</span>}
       </span>
     </label>
   )
@@ -143,13 +161,13 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
             </button>
             <input ref={picker} type="file" accept="image/jpeg,image/png,video/mp4,video/quicktime" multiple className="hidden" onChange={(e) => addFiles(e.target.files)} />
           </div>
-          <p className="mt-2 text-[12.5px] text-muted">Up to 10 photos make a carousel. A video goes out as a Reel / Short (vertical 9:16 works everywhere).</p>
+          <p className="mt-2 text-[12.5px] text-muted">Up to 10 photos, or one vertical video.</p>
         </div>
 
         {/* Words */}
         <div className="mt-5 grid gap-4">
           <div>
-            <span className="label">Title (calendar, and the YouTube title)</span>
+            <span className="label">Title</span>
             <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Free resume review for newcomers" maxLength={100} />
           </div>
           <div>
@@ -160,7 +178,7 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
           <div>
             <span className="label">When</span>
             <input type="datetime-local" className="input" value={when} onChange={(e) => setWhen(e.target.value)} />
-            <p className="mt-1 text-[12.5px] text-muted">Your computer’s time ({Intl.DateTimeFormat().resolvedOptions().timeZone}). Instagram posts go out within a few minutes of this time.</p>
+            <p className="mt-1 text-[12.5px] text-muted">Goes out within about 30 minutes of this time.</p>
           </div>
         </div>
 
@@ -168,19 +186,25 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
         <div className="mt-5">
           <span className="label">Where</span>
           <div className="grid gap-2">
-            <Check on={ig} set={setIg} label="Instagram — posts by itself" hint="Goes out automatically at the time above." />
+            <Check on={ig} set={setIg} label="Instagram" />
             {ig && (
-              <div className="ml-10 flex flex-wrap gap-2">
+              <div className="ml-10 flex flex-wrap items-center gap-2">
                 {(hasVideo && files.length === 1 ? (['reel', 'story'] as const) : files.length > 1 ? (['post'] as const) : (['post', 'story'] as const)).map((a) => (
                   <button key={a} onClick={() => setIgAs(a)} className={`chip ${igAs === a ? 'chip-on' : ''}`}>
                     {a === 'post' ? (files.length > 1 ? 'Carousel post' : 'Feed post') : a === 'reel' ? 'Reel' : 'Story'}
                   </button>
                 ))}
+                <label className={`ml-auto flex items-center gap-2.5 text-[14px] font-semibold ${fbTooLong ? 'opacity-50' : 'cursor-pointer'}`}>
+                  Share to Facebook
+                  <input type="checkbox" role="switch" className="peer sr-only" checked={shareFb} disabled={fbTooLong} onChange={(e) => setFb(e.target.checked)} />
+                  <span aria-hidden className="relative h-6 w-11 rounded-full bg-rule transition after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition peer-checked:bg-[#1877f2] peer-checked:after:translate-x-5 peer-focus-visible:ring-4 peer-focus-visible:ring-ink/20" />
+                </label>
+                {fbTooLong && <p className="w-full text-[12.5px] text-red-700">Facebook takes {igAs === 'story' ? 'story videos' : 'reels'} up to {fbLimit} seconds. This one is {Math.round(seconds)}.</p>}
               </div>
             )}
-            <Check on={yt} set={setYt} disabled={!hasVideo} label="YouTube Shorts — posts by itself" hint={hasVideo ? 'Uploaded ahead of time; YouTube publishes it at the time above.' : 'Needs a video.'} />
-            <Check on={tt} set={setTt} disabled={!hasVideo} label="TikTok — draft to your inbox" hint={hasVideo ? 'At the time above, the video lands in your TikTok inbox. Tap the notification, paste the caption and post.' : 'Needs a video.'} />
-            <Check on={phone} set={setPhone} label="Post from my phone" hint="At the time above it shows under “Ready to post” with Save and Copy caption buttons — use this to post in the Instagram app with Share to Facebook." />
+            {hasVideo && <Check on={yt} set={setYt} label="YouTube Shorts" />}
+            {hasVideo && <Check on={tt} set={setTt} label="TikTok" hint="Lands in your TikTok inbox to finish there" />}
+            <Check on={phone} set={setPhone} label="Post from my phone" hint="Reminds you here, with Save and Copy caption buttons" />
           </div>
         </div>
 
@@ -194,8 +218,8 @@ export default function ScheduleSheet({ start, onClose, onDone }: { start?: Shee
         {error && <div className="mt-4 rounded-xl bg-live/10 px-4 py-3 text-[14px] text-live">{error}</div>}
 
         <div className="mt-6 flex items-center justify-end gap-2">
-          <button onClick={onClose} disabled={Boolean(busy)} className="btn-line">Cancel</button>
-          <button onClick={submit} disabled={Boolean(busy)} className="btn-ink min-w-[160px]">
+          <button onClick={() => submit(true)} disabled={Boolean(busy)} className="btn-line">Save as draft</button>
+          <button onClick={() => submit()} disabled={Boolean(busy)} className="btn-ink min-w-[160px]">
             {busy || 'Schedule'}
           </button>
         </div>

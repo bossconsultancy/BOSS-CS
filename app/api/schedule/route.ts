@@ -3,6 +3,7 @@ import { randomBytes } from 'crypto'
 import { requireKey } from '@/lib/schedule/auth'
 import { blobReady, deleteMedia, loadQueue, ScheduleError, updateQueue } from '@/lib/schedule/store'
 import { instagramStatus } from '@/lib/schedule/instagram'
+import { facebookStatus } from '@/lib/schedule/facebook'
 import { youtubeStatus } from '@/lib/schedule/youtube'
 import { tiktokStatus } from '@/lib/schedule/tiktok'
 import type { MediaFile, Platform, ScheduleItem, ScheduleState, Target } from '@/lib/schedule/types'
@@ -24,8 +25,8 @@ export async function GET(req: NextRequest) {
   if (denied) return denied
   if (!blobReady()) return notReady()
   try {
-    const [{ items }, instagram, youtube, tiktok] = await Promise.all([loadQueue(), instagramStatus(), youtubeStatus(), tiktokStatus()])
-    const state: ScheduleState = { items: items.sort((a, b) => a.when - b.when), accounts: { instagram, youtube, tiktok } }
+    const [{ items }, instagram, facebook, youtube, tiktok] = await Promise.all([loadQueue(), instagramStatus(), facebookStatus(), youtubeStatus(), tiktokStatus()])
+    const state: ScheduleState = { items: items.sort((a, b) => a.when - b.when), accounts: { instagram, facebook, youtube, tiktok } }
     return NextResponse.json(state)
   } catch (e) {
     return fail(e)
@@ -38,7 +39,8 @@ interface CreateBody {
   caption?: string
   media?: MediaFile[]
   thumb?: string
-  targets?: { instagram?: { as?: Target['as'] }; youtube?: { title?: string; privacy?: Target['privacy'] }; tiktok?: object; phone?: object }
+  draft?: boolean
+  targets?: { instagram?: { as?: Target['as'] }; facebook?: { as?: Target['as'] }; youtube?: { title?: string; privacy?: Target['privacy'] }; tiktok?: object; phone?: object }
 }
 
 function cleanMedia(list: unknown): MediaFile[] {
@@ -64,7 +66,9 @@ export async function POST(req: NextRequest) {
         const hasVideo = media.some((m) => m.type === 'video')
         const t = body.targets || {}
         const targets: ScheduleItem['targets'] = {}
-        if (t.instagram) targets.instagram = { state: 'waiting', as: t.instagram.as === 'story' ? 'story' : media.length === 1 && hasVideo ? 'reel' : 'post' }
+        const kind = (as?: Target['as']): Target['as'] => (as === 'story' ? 'story' : media.length === 1 && hasVideo ? 'reel' : 'post')
+        if (t.instagram) targets.instagram = { state: 'waiting', as: kind(t.instagram.as) }
+        if (t.facebook) targets.facebook = { state: 'waiting', as: kind(t.facebook.as) }
         if (t.youtube) {
           if (!hasVideo) throw new ScheduleError('YouTube Shorts needs a video.', 400)
           targets.youtube = { state: 'waiting', title: (t.youtube.title || body.title || '').slice(0, 100), privacy: t.youtube.privacy === 'unlisted' ? 'unlisted' : 'public' }
@@ -83,13 +87,16 @@ export async function POST(req: NextRequest) {
           when,
           caption: (body.caption || '').slice(0, 5000),
           media,
+          count: media.length,
+          hasVideo,
+          draft: body.draft === true ? true : undefined,
           thumb: typeof body.thumb === 'string' && body.thumb.startsWith('data:image/') && body.thumb.length < 80_000 ? body.thumb : undefined,
           targets,
         }
         // Tidy up: posts that finished more than 45 days ago leave the calendar (and storage).
         const old = await updateQueue((list) => {
           const cutoff = Date.now() - 45 * 24 * 3600_000
-          const gone = list.filter((x) => x.when < cutoff && Object.values(x.targets).every((t) => t && t.state !== 'waiting' && t.state !== 'working'))
+          const gone = list.filter((x) => !x.draft && x.when < cutoff && Object.values(x.targets).every((t) => t && t.state !== 'waiting' && t.state !== 'working'))
           for (const g of gone) list.splice(list.indexOf(g), 1)
           list.push(item)
           return gone
@@ -117,12 +124,25 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ item })
       }
 
+      case 'approve': {
+        const item = await updateQueue((list) => {
+          const it = list.find((x) => x.id === body.id)
+          if (!it) throw new ScheduleError('That post is no longer on the calendar.', 404)
+          if (it.when < Date.now() - 60_000) throw new ScheduleError('Its time has passed. Pick a new time first.', 400)
+          it.draft = undefined
+          it.updated = Date.now()
+          return it
+        })
+        return NextResponse.json({ item })
+      }
+
       case 'retry': {
         const p = body.platform
         const item = await updateQueue((list) => {
           const it = list.find((x) => x.id === body.id)
           const t = p ? it?.targets[p] : undefined
-          if (!it || !t) throw new ScheduleError('Nothing to retry.', 404)
+          if (!it || !t || t.state !== 'failed') throw new ScheduleError('Nothing to retry.', 404)
+          if (!it.media.length) throw new ScheduleError('The files were already cleared. Schedule it again.', 409)
           it.targets[p!] = { state: 'waiting', as: t.as, title: t.title, privacy: t.privacy }
           if (it.when < Date.now()) it.when = Date.now()
           it.updated = Date.now()

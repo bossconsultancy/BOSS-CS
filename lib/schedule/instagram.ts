@@ -9,22 +9,21 @@ import { mediaLink } from './store'
 // FINISHED, then publish it. Carousels make one container per slide plus one for the carousel.
 
 const VERSION = process.env.META_GRAPH_VERSION || 'v24.0'
-const BASE = `https://graph.facebook.com/${VERSION}`
+export const GRAPH_BASE = `${process.env.META_GRAPH_BASE || 'https://graph.facebook.com'}/${VERSION}`
 
 const env = () => ({ token: process.env.META_ACCESS_TOKEN || '', ig: process.env.IG_USER_ID || '' })
 
-async function graph<T = Record<string, unknown>>(path: string, params: Record<string, string | boolean | undefined> = {}, method: 'GET' | 'POST' = 'GET'): Promise<T> {
-  const { token } = env()
+export async function graph<T = Record<string, unknown>>(path: string, params: Record<string, string | boolean | undefined> = {}, method: 'GET' | 'POST' = 'GET', token = env().token): Promise<T> {
   const body = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) if (v !== undefined) body.set(k, String(v))
   body.set('access_token', token)
-  const res = await fetch(method === 'GET' ? `${BASE}/${path}?${body}` : `${BASE}/${path}`, {
+  const res = await fetch(method === 'GET' ? `${GRAPH_BASE}/${path}?${body}` : `${GRAPH_BASE}/${path}`, {
     method,
     ...(method === 'POST' ? { body } : {}),
     cache: 'no-store',
   })
   const json = (await res.json().catch(() => ({}))) as { error?: { message?: string; error_user_msg?: string } } & T
-  if (!res.ok || json.error) throw new Error(json.error?.error_user_msg || json.error?.message || `Instagram said ${res.status}`)
+  if (!res.ok || json.error) throw new Error(json.error?.error_user_msg || json.error?.message || `Meta said ${res.status}`)
   return json
 }
 

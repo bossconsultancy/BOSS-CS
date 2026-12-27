@@ -167,7 +167,22 @@ export async function saveToDevice(paths: { path: string; type: string }[], base
   }
 }
 
-export function targetLabel(p: Platform, t: Target, when: number): { text: string; tone: 'wait' | 'busy' | 'ok' | 'bad' } {
+/** Length of a video in seconds (Facebook reels stop at 90). */
+export async function videoSeconds(file: File): Promise<number> {
+  const v = document.createElement('video')
+  v.preload = 'metadata'
+  v.src = URL.createObjectURL(file)
+  try {
+    return await new Promise<number>((ok) => {
+      v.onloadedmetadata = () => ok(v.duration || 0)
+      v.onerror = () => ok(0)
+    })
+  } finally {
+    URL.revokeObjectURL(v.src)
+  }
+}
+
+export function targetLabel(p: Platform, t: Target, when: number, item?: ScheduleItem): { text: string; tone: 'wait' | 'busy' | 'ok' | 'bad' } {
   const past = when <= Date.now()
   if (t.state === 'failed') return { text: 'Failed', tone: 'bad' }
   if (t.state === 'done') return { text: p === 'phone' ? 'Posted from phone' : 'Posted', tone: 'ok' }
@@ -176,6 +191,8 @@ export function targetLabel(p: Platform, t: Target, when: number): { text: strin
     return { text: 'Draft sent to TikTok inbox · finish it in the app', tone: 'ok' }
   }
   if (t.state === 'working') return { text: 'Posting now…', tone: 'busy' }
+  if (item?.draft) return { text: 'Draft', tone: 'wait' }
+  if (p === 'facebook' && past && item?.targets.instagram?.state === 'failed') return { text: 'Waiting for Instagram', tone: 'busy' }
   if (p === 'phone') return past ? { text: 'Ready to post from phone', tone: 'busy' } : { text: 'Will be ready on your phone', tone: 'wait' }
-  return { text: past ? 'Due, waiting for the timer' : 'Scheduled', tone: 'wait' }
+  return { text: past ? 'Going out soon' : 'Scheduled', tone: 'wait' }
 }

@@ -17,6 +17,16 @@ Turn on **Fluid Compute** so image requests are not cut off. After adding a sett
 
 Posts saved on the old Render site (Cloudflare KV) do not move over. Once this site is live, the Render site can be switched off.
 
+## Scheduler (`/schedule`)
+
+Month calendar for posts, carousels, reels and stories. Drafts wait for **Approve**; nothing else holds a scheduled post back.
+
+- **Instagram + Facebook**: "Share to Facebook" posts the same photos, reel or story to the Page once the Instagram post is up. (Instagram's own switch doesn't work for posts made by an app.) Facebook reels: 3 to 90 seconds. Story videos: up to 60.
+- **Timer**: `schedules` in `vercel.json` calls `/api/schedule/run` every 15 minutes (the most the Hobby plan allows, plus up to 15 minutes of delay). The page also posts what's due while it is open.
+- **Free storage limits** (Vercel Blob, Hobby): 1 GB, 10,000 reads and 2,000 writes a month for the whole site. Posted files are cleared after 7 days; the calendar entry stays.
+- **Settings in Vercel**: `SCHEDULE_PASSWORD`, `CRON_SECRET` (any long random text), `META_ACCESS_TOKEN`, `IG_USER_ID`. The Meta token needs `instagram_basic`, `instagram_content_publish`, `pages_show_list`, `pages_read_engagement` and `pages_manage_posts`. YouTube: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. TikTok: `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`.
+- **Local testing**: `MOCK_CLOUD=1` keeps the queue in a temp folder; `META_GRAPH_BASE` points Instagram and Facebook at a fake server.
+
 ## Booklet editing (Tamil and English)
 
 - Switch language with **தமிழ் | English** in the top bar. Each language has its own saved copy, shared with the whole team.
