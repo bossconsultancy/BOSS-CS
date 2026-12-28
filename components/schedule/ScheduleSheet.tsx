@@ -6,6 +6,7 @@ import { Sparkles } from 'lucide-react'
 import type { InstagramAccount, MediaFile, Platform, PostOptions, ScheduleItem, Target } from '@/lib/schedule/types'
 import { ACCOUNT_COLOUR, DEPARTMENT_ACCOUNT, MAIN_ACCOUNT } from '@/lib/schedule/accounts'
 import { CATEGORIES, type CategoryId } from '@/lib/social/brand'
+import { countTags, TAG_LIMIT } from '@/lib/social/hashtags'
 import { action, ApiError, getKey, loadAccounts, loadFiles, loadPosted, makeThumb, newId, setKey, uploadMedia, videoSeconds } from './client'
 import MoreOptions from './MoreOptions'
 import { writeCaption, type CaptionLang } from './write'
@@ -357,7 +358,7 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
                 {writing ? 'Writing…' : caption ? 'Rewrite' : 'Write'}
               </button>
             </div>
-            <textarea aria-busy={writing} className={`input min-h-[190px] leading-relaxed ${writing ? 'animate-pulse' : ''}`} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder={writing ? (hasVideo ? 'Watching and listening…' : 'Looking at your photos…') : 'Add a photo or video and it writes itself'} maxLength={2200} />
+            <textarea aria-busy={writing} className={`input min-h-[270px] leading-relaxed ${writing ? 'animate-pulse' : ''}`} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder={writing ? (hasVideo ? 'Watching and listening…' : 'Looking at your photos…') : 'Add a photo or video and it writes itself'} maxLength={2200} />
             <div className="mt-1 flex justify-between text-[12px] text-muted">
               {undo ? (
                 <button
@@ -372,7 +373,7 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
                   Undo rewrite
                 </button>
               ) : (
-                <span />
+                <span>{countTags(caption) > TAG_LIMIT && (ig || tt) ? 'Instagram and TikTok get the first 5 hashtags' : ''}</span>
               )}
               <span>{caption.length} / 2200</span>
             </div>

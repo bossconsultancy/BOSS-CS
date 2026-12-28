@@ -1,6 +1,7 @@
 import 'server-only'
 import type { AccountStatus, ScheduleItem, Target } from './types'
 import { mediaBytes } from './store'
+import { limitTags } from '@/lib/social/hashtags'
 
 // TikTok and YouTube Shorts go out through Zernio (zernio.com, API v2). Posting to them directly needs
 // an audit by TikTok and Google first; until then every post stays private.
@@ -132,7 +133,7 @@ export async function stepZernio(p: ViaZernio, item: ScheduleItem, t: Target): P
       method: 'POST',
       once,
       body: {
-        content: p === 'youtube' ? item.caption.replace(/[<>]/g, '') : item.caption.slice(0, 2200),
+        content: p === 'youtube' ? item.caption.replace(/[<>]/g, '') : limitTags(item.caption).slice(0, 2200),
         mediaItems: [{ type: 'video', url }],
         platforms: [{ platform: p, accountId, platformOptions }],
         publishNow: true,

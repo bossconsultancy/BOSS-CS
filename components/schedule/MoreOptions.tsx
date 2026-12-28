@@ -71,7 +71,7 @@ export default function MoreOptions({ kind, account, file, seconds, value, onCha
           {!story && (
             <div>
               <span className="label">First comment</span>
-              <textarea className="input min-h-[64px]" value={value.firstComment || ''} onChange={(e) => set({ firstComment: e.target.value })} maxLength={2200} placeholder="Extra hashtags or a question" />
+              <textarea className="input min-h-[64px]" value={value.firstComment || ''} onChange={(e) => set({ firstComment: e.target.value })} maxLength={2200} placeholder="e.g. a question for your followers" />
             </div>
           )}
 

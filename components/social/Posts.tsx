@@ -1,5 +1,6 @@
 'use client'
 
+import { tagLine } from '@/lib/social/hashtags'
 import { useEffect, useMemo, useState } from 'react'
 import { CATEGORIES, fileName, FORMATS } from '@/lib/social/brand'
 import { Job, latestSlides, useDesk } from './store'
@@ -118,7 +119,7 @@ function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: 
       setSched({
         files,
         title: (first?.headline || job.brief.label).replace(/\n/g, ' ').replace(/[{}\[\]]/g, ''),
-        caption: `${job.post.caption}\n\n${job.post.hashtags.map((h) => `#${h}`).join(' ')}`.trim(),
+        caption: `${job.post.caption}\n\n${tagLine(job.post.hashtags)}`.trim(),
         story: job.format === 'story',
         department: first?.category,
       })
@@ -129,7 +130,7 @@ function PostCard({ job, onEdit, deck }: { job: Job; onEdit: () => void; deck?: 
   async function copyCaption() {
     if (!job.post) return
     try {
-      await navigator.clipboard.writeText(`${job.post.caption}\n\n${job.post.hashtags.map((h) => `#${h}`).join(' ')}`)
+      await navigator.clipboard.writeText(`${job.post.caption}\n\n${tagLine(job.post.hashtags)}`)
       notify('Caption copied')
     } catch {
       notify('Clipboard blocked by the browser')

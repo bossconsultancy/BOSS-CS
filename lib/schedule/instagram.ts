@@ -1,6 +1,7 @@
 import 'server-only'
 import type { AccountStatus, InstagramAccount, ScheduleItem, Target } from './types'
 import { mediaLink } from './store'
+import { countTags, limitTags, TAG_LIMIT } from '@/lib/social/hashtags'
 import { BOSS_ACCOUNTS, MAIN_ACCOUNT } from './accounts'
 
 // Instagram Graph API (Instagram API with Facebook Login).
@@ -149,7 +150,7 @@ export async function stepInstagram(item: ScheduleItem, t: Target): Promise<void
   const as = t.as || (item.media[0]?.type === 'video' ? 'reel' : 'post')
   const media = item.media.slice(0, 10)
   if (!media.length) throw new Error('Nothing to post.')
-  const caption = item.caption.slice(0, 2200)
+  const caption = limitTags(item.caption).slice(0, 2200)
   const o = item.options || {}
   const ai = o.aiLabel ? { is_ai_generated: true } : {}
   // Photos need a spot for each tag: a row along the bottom. Videos take names only.
@@ -223,7 +224,9 @@ export async function stepInstagram(item: ScheduleItem, t: Target): Promise<void
     // the post is up; the link is just a nice extra
   }
   if (as === 'story') return
-  if (o.firstComment)
-    await graph(`${pub.id}/comments`, { message: o.firstComment }, 'POST').catch((e) => addNote(t, `First comment didn’t work: ${e.message}`))
+  // The five hashtags are counted over the caption and the comments together.
+  const comment = o.firstComment && limitTags(o.firstComment, Math.max(0, TAG_LIMIT - countTags(limitTags(item.caption)))).trim()
+  if (comment)
+    await graph(`${pub.id}/comments`, { message: comment }, 'POST').catch((e) => addNote(t, `First comment didn’t work: ${e.message}`))
   if (o.commentsOff) await graph(pub.id, { comment_enabled: false }, 'POST').catch((e) => addNote(t, `Comments are still on: ${e.message}`))
 }

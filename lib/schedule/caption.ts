@@ -2,6 +2,7 @@ import 'server-only'
 import OpenAI from 'openai'
 import { BRAND, CATEGORIES, isCategoryId, type CategoryId } from '@/lib/social/brand'
 import { TAMIL_STYLE } from '@/lib/social/tamil'
+import { ALWAYS, tagLine } from '@/lib/social/hashtags'
 
 // Writes the title, caption and hashtags for an uploaded photo, carousel or reel.
 // It looks at the pictures (or a few frames of the video) and, for a reel, at what is said in it.
@@ -37,7 +38,7 @@ STYLE
 - Then 2 to 4 short, warm sentences: what it is, who it helps, what to do next. End by inviting them to message or call BOSS.
 - Plain words, short lines, a blank line between parts. At most 2 emoji. No dashes used as punctuation. No hashtags inside the caption.
 - title: 3 to 7 plain English words naming the post, for the calendar and YouTube.
-- hashtags: 5 to 7, without #, specific to the topic and to Canada or the GTA. Include BOSSConsultancy.
+- hashtags: exactly 5, without #, one or two words joined, the most specific to this post's topic first. BOSSConsultancy is the last one. Don't repeat ${ALWAYS.join(', ')}: they are added for you.
 - alts: one plain English sentence per picture, in order, describing it for someone who can't see it, including its main words.
 - department: the one BOSS department the post is about, or general if it's about BOSS as a whole or more than one.`
 
@@ -77,8 +78,7 @@ export function tidy(text: string): string {
 
 export function assemble(raw: { title?: string; english?: string; tamil?: string; hashtags?: string[]; alts?: string[]; department?: string }, lang: CaptionLang): Written {
   const parts = [lang !== 'ta' && raw.english, lang !== 'en' && raw.tamil].filter((s): s is string => Boolean(s)).map(tidy)
-  const tags = [...new Set(['BOSSConsultancy', ...(raw.hashtags || [])].map((t) => t.replace(/[^\p{L}\p{M}\p{N}_]/gu, '')).filter((t) => t && !BANNED.test(t) && !/osap|studentloan/i.test(t)))].slice(0, 7)
-  const end = `📞 ${BRAND.phone}\n🌐 ${BRAND.website.toLowerCase()}\n\n${tags.map((t) => `#${t}`).join(' ')}`
+  const end = `📞 ${BRAND.phone}\n🌐 ${BRAND.website.toLowerCase()}\n\n${tagLine((raw.hashtags || []).filter((t) => !BANNED.test(t)))}`
   const body = parts.join('\n\n').slice(0, 2190 - end.length)
   return { title: tidy(raw.title || '').replace(/\n/g, ' ').slice(0, 100), caption: `${body}\n\n${end}`, alts: (raw.alts || []).map((a) => String(a).slice(0, 900)), department: isCategoryId(raw.department) ? raw.department : undefined }
 }
