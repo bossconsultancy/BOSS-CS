@@ -7,7 +7,7 @@ import type { InstagramAccount, MediaFile, Platform, PostOptions, ScheduleItem, 
 import { ACCOUNT_COLOUR, DEPARTMENT_ACCOUNT, MAIN_ACCOUNT } from '@/lib/schedule/accounts'
 import { CATEGORIES, type CategoryId } from '@/lib/social/brand'
 import { countTags, TAG_LIMIT } from '@/lib/social/hashtags'
-import { action, ApiError, getKey, loadAccounts, loadFiles, loadPosted, makeThumb, newId, setKey, uploadMedia, videoSeconds } from './client'
+import { action, ApiError, getKey, loadAccounts, loadFiles, loadPosted, makeThumb, standIns, newId, setKey, uploadMedia, videoSeconds } from './client'
 import MoreOptions from './MoreOptions'
 import { writeCaption, type CaptionLang } from './write'
 
@@ -94,27 +94,40 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
   function pickAccount(a: InstagramAccount) {
     setAccountId(a.id)
     setOptions((o) => ({ ...o, collaborators: o.collaborators?.filter((n) => n !== a.username) }))
-    if (hasVideo) {
+    if (video) {
       setYt(a.main && Boolean(connected?.youtube))
       setTt(a.main && Boolean(connected?.tiktok))
     }
   }
   const alts = useRef(new Map<File, string>())
+  // A duplicate can be scheduled straight away: its files are in storage. They open here only for the preview and the AI.
   useEffect(() => {
     const posted = from?.targets.instagram?.remoteId
     if (!from || (!from.media.length && !posted)) return
     let live = true
-    ;(from.media.length ? loadFiles(from.media) : loadPosted(posted!, from.account))
-      .then((list) => {
-        if (!live) return
-        from.media.length && list.forEach((f, i) => {
-          kept.current.set(f, from.media[i])
-          if (from.media[i].alt) alts.current.set(f, from.media[i].alt!)
-        })
-        setFiles(list)
+    const keep = (list: File[]) =>
+      list.forEach((f, i) => {
+        kept.current.set(f, from.media[i])
+        if (from.media[i].alt) alts.current.set(f, from.media[i].alt!)
       })
-      .catch((e) => live && setError(`${from.media.length || !(e instanceof Error) ? `Couldn’t open the ${from.hasVideo ? 'video' : 'photos'}.` : e.message} Add ${from.hasVideo ? 'the video' : 'the photos'} again.`))
-      .finally(() => live && setFetching(false))
+    if (from.media.length) {
+      const blanks = standIns(from.media)
+      keep(blanks)
+      setFiles(blanks)
+      setFetching(false)
+      loadFiles(from.media)
+        .then((list) => {
+          if (!live) return
+          keep(list)
+          setFiles((now) => now.map((f) => list[blanks.indexOf(f)] || f))
+        })
+        .catch(() => {}) // no preview, but it can still be scheduled
+    } else {
+      loadPosted(posted!, from.account)
+        .then((list) => live && setFiles(list))
+        .catch((e) => live && setError(`${e instanceof Error && !(e instanceof TypeError) ? e.message : 'Instagram didn’t send the file.'} Add ${from.hasVideo ? 'the video' : 'the photos'} here to go on.`))
+        .finally(() => live && setFetching(false))
+    }
     return () => {
       live = false
     }
@@ -189,26 +202,30 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
   }
 
   const hasVideo = files.some((f) => f.type.startsWith('video/'))
-  const previews = useMemo(() => files.map((f) => ({ url: URL.createObjectURL(f), video: f.type.startsWith('video/') })), [files])
+  // Known from the original before its file is here, so the places to post show at once.
+  const video = hasVideo || Boolean(from?.hasVideo && !files.length)
+  const single = files.length <= 1
+  const opening = files.some((f) => !f.size)
+  const previews = useMemo(() => files.map((f) => ({ url: URL.createObjectURL(f), video: f.type.startsWith('video/'), blank: !f.size })), [files])
   useEffect(() => () => previews.forEach((p) => URL.revokeObjectURL(p.url)), [previews])
 
   useEffect(() => {
-    if (!hasVideo) {
+    if (!video) {
       setYt(false)
       setTt(false)
-    } else if (files.length === 1) {
+    } else if (single) {
       setIgAs((a) => (a === 'story' ? a : 'reel'))
       setYt(from ? other('youtube') : Boolean(connected?.youtube) && account?.main !== false)
       setTt(from ? other('tiktok') : Boolean(connected?.tiktok) && account?.main !== false)
     }
     // Only when a video is added or removed, so a box someone unticked stays unticked.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasVideo, files.length])
+  }, [video, single])
 
   useEffect(() => {
     let live = true
     setSeconds(0)
-    if (files.length === 1 && hasVideo) videoSeconds(files[0]).then((s) => live && setSeconds(s))
+    if (files.length === 1 && hasVideo && files[0].size) videoSeconds(files[0]).then((s) => live && setSeconds(s))
     return () => {
       live = false
     }
@@ -249,7 +266,7 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
       const media = files.map((f): MediaFile => ({ ...(kept.current.get(f) || sent[added.indexOf(f)]) }))
       setBusy('Saving to the calendar')
       media.forEach((m, i) => (m.alt = alts.current.get(files[i])))
-      const thumb = await makeThumb(files[0], options.cover ? options.cover / 1000 : undefined)
+      const thumb = !files[0].size ? from?.thumb : await makeThumb(files[0], options.cover ? options.cover / 1000 : undefined)
       const targets: Partial<Record<Platform, object>> = {}
       if (ig) targets.instagram = { as: igAs }
       if (shareFb) targets.facebook = { as: igAs }
@@ -316,7 +333,7 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
                 }}
                 className={`relative h-28 w-[90px] overflow-hidden rounded-lg bg-paper ring-1 ring-rule ${previews.length > 1 ? 'cursor-grab' : ''}`}
               >
-                {p.video ? <video src={p.url} muted playsInline className="h-full w-full object-cover" /> : /* eslint-disable-next-line @next/next/no-img-element */ <img src={p.url} alt="" draggable={false} className="h-full w-full object-cover" />}
+                {p.blank ? /* eslint-disable-next-line @next/next/no-img-element */ from?.thumb && <img src={from.thumb} alt="" className="h-full w-full object-cover" /> : p.video ? <video src={p.url} muted playsInline className="h-full w-full object-cover" /> : /* eslint-disable-next-line @next/next/no-img-element */ <img src={p.url} alt="" draggable={false} className="h-full w-full object-cover" />}
                 <button onClick={() => setFiles((f) => f.filter((_, n) => n !== i))} className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-xs text-white" aria-label="Remove">
                   ✕
                 </button>
@@ -353,7 +370,7 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
                   {name}
                 </button>
               ))}
-              <button type="button" onClick={() => write(files, lang)} disabled={writing || !files.length || Boolean(busy)} className="ml-1 inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1 text-[12.5px] font-semibold text-white hover:bg-black disabled:opacity-40">
+              <button type="button" onClick={() => write(files, lang)} disabled={writing || !files.length || opening || Boolean(busy)} className="ml-1 inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1 text-[12.5px] font-semibold text-white hover:bg-black disabled:opacity-40">
                 <Sparkles size={14} className={writing ? 'animate-pulse' : ''} />
                 {writing ? 'Writing…' : caption ? 'Rewrite' : 'Write'}
               </button>
@@ -413,7 +430,7 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
             )}
             {ig && (
               <div className="ml-10 flex flex-wrap items-center gap-2">
-                {(hasVideo && files.length === 1 ? (['reel', 'story'] as const) : files.length > 1 ? (['post'] as const) : (['post', 'story'] as const)).map((a) => (
+                {(video && single ? (['reel', 'story'] as const) : files.length > 1 ? (['post'] as const) : (['post', 'story'] as const)).map((a) => (
                   <button key={a} onClick={() => setIgAs(a)} className={`chip ${igAs === a ? 'chip-on' : ''}`}>
                     {a === 'post' ? (files.length > 1 ? 'Carousel post' : 'Feed post') : a === 'reel' ? 'Reel' : 'Story'}
                   </button>
@@ -426,13 +443,13 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
                 {fbTooLong && <p className="w-full text-[12.5px] text-red-700">Facebook takes {igAs === 'story' ? 'story videos' : 'reels'} up to {fbLimit} seconds. This one is {Math.round(seconds)}.</p>}
               </div>
             )}
-            {hasVideo && connected?.youtube && <Check on={yt} set={setYt} label="YouTube Shorts" hint={already('youtube')} />}
-            {hasVideo && connected?.tiktok && <Check on={tt} set={setTt} label="TikTok" hint={connected.inbox ? 'Lands in your TikTok inbox to finish there' : already('tiktok')} />}
+            {video && connected?.youtube && <Check on={yt} set={setYt} label="YouTube Shorts" hint={already('youtube')} />}
+            {video && connected?.tiktok && <Check on={tt} set={setTt} label="TikTok" hint={connected.inbox ? 'Lands in your TikTok inbox to finish there' : already('tiktok')} />}
             <Check on={phone} set={setPhone} label="Post from my phone" hint="Reminds you here, with Save and Copy caption buttons" />
           </div>
         </div>
 
-        {ig && <MoreOptions kind={igAs} account={account?.username || MAIN_ACCOUNT} file={hasVideo ? files[0] : undefined} seconds={seconds} value={options} onChange={setOptions} />}
+        {ig && <MoreOptions kind={igAs} account={account?.username || MAIN_ACCOUNT} file={hasVideo && files[0].size ? files[0] : undefined} seconds={seconds} value={options} onChange={setOptions} />}
 
         {needKey && (
           <div className="mt-5">

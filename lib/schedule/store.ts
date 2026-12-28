@@ -136,6 +136,13 @@ export async function mediaBytes(pathname: string): Promise<{ buf: Buffer; type:
   return { buf, type: r.blob.contentType || 'video/mp4' }
 }
 
+/** The file as a stream, passed on to the browser when the direct link won't open there. */
+export async function mediaStream(pathname: string): Promise<BodyInit | null> {
+  if (MOCK) return new Uint8Array(await fs.readFile(mockFile(pathname)))
+  const r = await get(pathname, { access: 'private', useCache: false })
+  return r && r.statusCode === 200 ? r.stream : null
+}
+
 /** Small shared files next to the calendar (results history, inbox notes). */
 export async function loadFile<T>(name: string): Promise<T | null> {
   return (await readJson<T>(`schedule/${name}.json`))?.data ?? null

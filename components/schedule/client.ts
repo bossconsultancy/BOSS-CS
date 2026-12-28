@@ -150,14 +150,21 @@ export async function uploadMedia(id: string, files: File[], onProgress?: (pct: 
   return out
 }
 
+const fileType = (m: MediaFile) => (m.type === 'image' ? 'image/jpeg' : m.path.endsWith('.mov') ? 'video/quicktime' : 'video/mp4')
+
+/** Empty stand-ins for files that are in storage already: enough to schedule them again while the real ones open. */
+export const standIns = (media: MediaFile[]) => media.map((m) => new File([], m.path.split('/').pop() || 'file', { type: fileType(m) }))
+
 /** Files of a post that's already on the calendar, to use them again in a new one. */
 export async function loadFiles(media: MediaFile[]): Promise<File[]> {
   return Promise.all(
     media.map(async (m) => {
-      const res = await fetch(await mediaUrl(m.path))
+      // The storage link first; some browsers won't let a page read it, so then through the site.
+      const direct = await mediaUrl(m.path).then((u) => fetch(u)).catch(() => null)
+      const res = direct?.ok ? direct : await fetch(`/api/schedule/media?raw=1&path=${encodeURIComponent(m.path)}`, { headers: { 'x-schedule-key': getKey() }, cache: 'no-store' })
       if (!res.ok) throw new Error('missing')
       const name = m.path.split('/').pop() || 'file'
-      const type = m.type === 'image' ? 'image/jpeg' : name.endsWith('.mov') ? 'video/quicktime' : 'video/mp4'
+      const type = fileType(m)
       return new File([await res.blob()], name, { type })
     })
   )
