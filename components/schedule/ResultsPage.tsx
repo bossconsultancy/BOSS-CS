@@ -245,10 +245,10 @@ function Line({ days }: { days: { d: string; v: number; n: number }[] }) {
         {days.map((p, i) => (i % step === 0 && i <= days.length - 1 - step * 0.85) || i === days.length - 1 ? <text key={p.d} x={x(i)} y={H - 6} textAnchor={i === days.length - 1 ? 'end' : i ? 'middle' : 'start'} fontSize="13" fill="#6B7A86">{short(p.d)}</text> : null)}
         <path d={`${path}L${x(days.length - 1)},${y(0)}L${L},${y(0)}Z`} fill={BLUE} opacity=".09" />
         <path d={path} fill="none" stroke={BLUE} strokeWidth="2.5" strokeLinejoin="round" />
-        {days.map((p, i) => (p.n ? <circle key={p.d} cx={x(i)} cy={y(0)} r="4" fill="#E3A008" stroke="#fff" strokeWidth="1.5" /> : null))}
+        {days.map((p, i) => (p.n ? <circle key={p.d} cx={x(i)} cy={y(0)} r="4" fill="#24384A" stroke="#fff" strokeWidth="1.5" /> : null))}
         {at === null && days[peak].v > 0 && (
           <>
-            <circle cx={x(peak)} cy={y(days[peak].v)} r="5" fill="#1F9D68" stroke="#fff" strokeWidth="2" />
+            <circle cx={x(peak)} cy={y(days[peak].v)} r="5" fill={BLUE} stroke="#fff" strokeWidth="2" />
             <text x={Math.max(L + 40, Math.min(W - R - 40, x(peak)))} y={y(days[peak].v) - 9} textAnchor="middle" fontSize="13" fontWeight="600" fill="#24384A">{num(days[peak].v)}</text>
           </>
         )}
@@ -264,7 +264,7 @@ function Line({ days }: { days: { d: string; v: number; n: number }[] }) {
           <b>{num(days[at].v)}</b> · {short(days[at].d)}{days[at].n ? ` · ${days[at].n} post${days[at].n > 1 ? 's' : ''}` : ''}
         </div>
       )}
-      <p className="mt-2 flex flex-wrap gap-x-4 text-[13px] text-muted"><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: '#E3A008' }} />Day you posted</span><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: '#1F9D68' }} />Best day</span></p>
+      <p className="mt-2 flex flex-wrap gap-x-4 text-[13px] text-muted"><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: '#24384A' }} />Day you posted</span><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: BLUE }} />Best day</span></p>
       <details className="mt-2 text-[13px] text-muted">
         <summary className="cursor-pointer">Show as a table</summary>
         <div className="mt-2 max-h-56 overflow-y-auto">
@@ -279,7 +279,7 @@ function Row({ p, rank, account, usual }: { p: PostStat; rank: number; account?:
   const times = usual && p.views ? p.views / usual : 0
   const ready = Date.now() - p.at > 2 * DAY
   const react = p.views && p.views >= 50 ? (reactions(p) / p.views) * 100 : null
-  const good = (n: number | null | undefined, hi: number, lo: number, flip = false) => (n === null || n === undefined ? '' : (flip ? n <= hi : n >= hi) ? 'text-emerald-700' : (flip ? n > lo : n < lo) ? 'text-red-700' : 'text-amber-700')
+  const good = (n: number | null | undefined, hi: number, lo: number, flip = false) => (n === null || n === undefined ? '' : (flip ? n <= hi : n >= hi) ? 'font-semibold' : (flip ? n > lo : n < lo) ? 'font-semibold' : '')
   const stats: [string, string | undefined, string?][] = [
     ['Views', p.views !== undefined ? num(p.views) : undefined],
     ...(p.kind === 'story' ? [['Replies', p.replies !== undefined ? num(p.replies) : undefined] as [string, string | undefined, string?]] : [

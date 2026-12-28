@@ -5,12 +5,14 @@ import type { Finding, Group, Insights, Score, Tone } from '@/lib/schedule/insig
 import type { ExpertReport } from '@/lib/schedule/resultTypes'
 import { call } from './client'
 
-/** Green, yellow and red always come with a sign and a word, so nobody has to rely on the colour. */
-export const TONE: Record<Tone, { word: string; sign: string; hex: string; soft: string; text: string; border: string; solid: string }> = {
-  good: { word: 'Good', sign: '✓', hex: '#1F9D68', soft: 'bg-emerald-50', text: 'text-emerald-800', border: 'border-emerald-200', solid: 'bg-emerald-600' },
-  watch: { word: 'Improve', sign: '!', hex: '#E3A008', soft: 'bg-amber-50', text: 'text-amber-900', border: 'border-amber-200', solid: 'bg-amber-500' },
-  fix: { word: 'Fix first', sign: '✕', hex: '#D64545', soft: 'bg-red-50', text: 'text-red-800', border: 'border-red-200', solid: 'bg-red-600' },
+/** One quiet look for every finding: the word and the sign say what it is, not a colour. */
+export const TONE: Record<Tone, { word: string; sign: string }> = {
+  good: { word: 'Good', sign: '✓' },
+  watch: { word: 'Improve', sign: '!' },
+  fix: { word: 'Fix first', sign: '!' },
 }
+const BLUE = '#2E6DA4'
+const PALE = '#DCE7F0'
 
 export function Card({ title, right, children }: { title: string; right?: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -25,22 +27,22 @@ export function Card({ title, right, children }: { title: string; right?: React.
 }
 
 export function Tag({ tone, children }: { tone: Tone; children?: React.ReactNode }) {
-  const t = TONE[tone]
   return (
-    <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-semibold ${t.soft} ${t.text}`}>
-      <span aria-hidden>{t.sign}</span>
-      {children ?? t.word}
+    <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-semibold ${tone === 'fix' ? 'bg-ink text-white' : 'bg-paper text-ink2'}`}>
+      {children ?? TONE[tone].word}
     </span>
   )
 }
+const Sign = ({ tone, dark }: { tone: Tone; dark?: boolean }) => (
+  <span aria-label={TONE[tone].word} className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[13px] font-bold ${dark ? 'bg-ink text-white' : 'bg-paper text-ink'}`}>{TONE[tone].sign}</span>
+)
 
 export function ScoreTile({ s, tag }: { s: Score; tag?: string }) {
-  const t = s.tone ? TONE[s.tone] : null
   return (
-    <div className={`rounded-2xl border p-4 ${t ? `${t.soft} ${t.border}` : 'border-rule bg-white'}`}>
-      <div className="text-[13px] leading-snug text-ink2">{s.name}</div>
+    <div className="rounded-2xl border border-rule bg-white p-4">
+      <div className="text-[13px] leading-snug text-muted">{s.name}</div>
       <div className="mt-1 font-display text-[28px] font-semibold leading-none sm:text-[32px]">{s.value}</div>
-      <div className="mt-2.5 space-y-1.5 text-[12.5px] text-ink2">
+      <div className="mt-2.5 space-y-1.5 text-[12.5px] text-muted">
         {s.tone && <Tag tone={s.tone}>{tag}</Tag>}
         <div>{s.note}</div>
       </div>
@@ -52,9 +54,9 @@ export function ScoreTile({ s, tag }: { s: Score; tag?: string }) {
 export function Hundred({ f }: { f: NonNullable<Insights['funnel']> }) {
   return (
     <Card title="Out of 100 people who see a reel">
-      <div className="flex h-12 gap-[2px] overflow-hidden rounded-lg text-[14px] font-semibold text-white" role="img" aria-label={`${f.leave} leave in the first 3 seconds, ${f.stay} keep watching`}>
-        <div className="flex items-center justify-center" style={{ width: `${f.leave}%`, background: TONE.fix.hex }}>{f.leave >= 8 && f.leave}</div>
-        <div className="flex items-center justify-center" style={{ width: `${f.stay}%`, background: TONE.good.hex }}>{f.stay >= 8 && f.stay}</div>
+      <div className="flex h-12 gap-[2px] overflow-hidden rounded-lg text-[14px] font-semibold" role="img" aria-label={`${f.leave} leave in the first 3 seconds, ${f.stay} keep watching`}>
+        <div className="flex items-center justify-center text-ink" style={{ width: `${f.leave}%`, background: PALE }}>{f.leave >= 8 && f.leave}</div>
+        <div className="flex items-center justify-center text-white" style={{ width: `${f.stay}%`, background: BLUE }}>{f.stay >= 8 && f.stay}</div>
       </div>
       <div className="mt-2.5 flex flex-wrap justify-between gap-x-6 gap-y-1 text-[14px]">
         <span><b>{f.leave}</b> leave in the first 3 seconds</span>
@@ -71,10 +73,10 @@ export function NextSteps({ list }: { list: Finding[] }) {
     <Card title="Do this next">
       <ol className="grid gap-3 lg:grid-cols-3">
         {list.map((f, i) => (
-          <li key={f.id} className={`flex flex-col rounded-xl border p-4 ${TONE[f.tone].soft} ${TONE[f.tone].border}`}>
+          <li key={f.id} className="flex flex-col rounded-xl bg-paper p-4">
             <span className="flex items-center gap-2">
-              <span className={`flex h-7 w-7 items-center justify-center rounded-full text-[14px] font-bold text-white ${TONE[f.tone].solid}`}>{i + 1}</span>
-              <Tag tone={f.tone}>{f.tone === 'good' ? 'Do more' : undefined}</Tag>
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-ink text-[14px] font-bold text-white">{i + 1}</span>
+              <span className="text-[13px] font-medium text-ink2">{f.tone === 'good' ? 'Do more' : TONE[f.tone].word}</span>
             </span>
             <h3 className="mt-3 text-[16px] font-semibold leading-snug">{f.title}</h3>
             <p className="mt-1.5 text-[14.5px] leading-relaxed">{f.action}</p>
@@ -102,7 +104,7 @@ export function Findings({ list, sample }: { list: Finding[]; sample: number }) 
             <ul className="mt-2 divide-y divide-rule">
               {l.map((f) => (
                 <li key={f.id} className="flex gap-3 py-3.5">
-                  <span aria-hidden className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white ${TONE[f.tone].solid}`}>{TONE[f.tone].sign}</span>
+                  <Sign tone={f.tone} dark={f.tone === 'fix'} />
                   <div className="min-w-0">
                     <p className="text-[15.5px] font-semibold leading-snug">{f.title} {f.sure === 'early' && <span className="ml-1 whitespace-nowrap rounded-full bg-paper px-2 py-0.5 text-[11.5px] font-medium text-muted" title="Based on few posts, so it may change">early sign</span>}</p>
                     <p className="mt-0.5 text-[13.5px] text-muted">{f.proof}</p>
@@ -118,7 +120,8 @@ export function Findings({ list, sample }: { list: Finding[]; sample: number }) 
   )
 }
 
-const toneOf = (times: number): Tone => (times >= 1.15 ? 'good' : times <= 0.85 ? 'fix' : 'watch')
+/** One blue: the deeper, the better. */
+const shade = (t: number) => (t >= 1.8 ? { background: '#2E6DA4', color: '#fff' } : t >= 1.15 ? { background: '#8FB4D3', color: '#1D2C37' } : t > 0.85 ? { background: '#C9DBE9', color: '#1D2C37' } : { background: '#EAF0F5', color: '#4B5B67' })
 const times = (n: number) => `${n >= 10 ? Math.round(n) : n.toFixed(1)}×`
 
 export function Against({ title, rows }: { title: string; rows: Group[] }) {
@@ -132,7 +135,7 @@ export function Against({ title, rows }: { title: string; rows: Group[] }) {
           <div key={r.name} className="grid grid-cols-[minmax(0,130px)_1fr_40px] items-center gap-3 text-[14px]" title={`${r.name}: ${times(r.times)} your usual views, ${r.n} posts`}>
             <span className="leading-tight">{r.name}<span className="block text-[12px] text-muted">{r.n} posts</span></span>
             <span className="relative h-5">
-              <span className="absolute inset-y-0 left-0 rounded-r" style={{ width: `${Math.max(2, (r.times / max) * 100)}%`, background: TONE[toneOf(r.times)].hex }} />
+              <span className="absolute inset-y-0 left-0 rounded-r" style={{ width: `${Math.max(2, (r.times / max) * 100)}%`, background: r.times >= 1 ? BLUE : '#A9C3D9' }} />
               <span className="absolute -inset-y-1.5 w-px bg-ink/60" style={{ left: `${(1 / max) * 100}%` }} />
             </span>
             <b className="text-right tabular-nums">{times(r.times)}</b>
@@ -146,7 +149,7 @@ export function Against({ title, rows }: { title: string; rows: Group[] }) {
 
 export function BestTimes({ heat, parts }: { heat: Insights['heat']; parts: string[] }) {
   return (
-    <Card title="Best time to post" right={<span className="flex gap-1.5">{(['good', 'watch', 'fix'] as Tone[]).map((t) => <Tag key={t} tone={t}>{t === 'good' ? 'Above usual' : t === 'watch' ? 'Usual' : 'Below'}</Tag>)}</span>}>
+    <Card title="Best time to post" right={<span className="text-[13px] text-muted">Darker is better</span>}>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[520px] table-fixed border-separate border-spacing-[3px] text-center text-[13.5px]">
           <thead>
@@ -161,7 +164,7 @@ export function BestTimes({ heat, parts }: { heat: Insights['heat']; parts: stri
                 <th className="pr-2 text-left font-medium">{row.day}</th>
                 {row.cells.map((c, i) =>
                   c ? (
-                    <td key={i} title={`${c.name}: ${times(c.times)} your usual views, ${c.n} post${c.n > 1 ? 's' : ''}`} className={`h-10 rounded-md font-semibold ${c.n < 5 ? `${TONE[toneOf(c.times)].soft} ${TONE[toneOf(c.times)].text}` : ''}`} style={c.n >= 5 ? { background: TONE[toneOf(c.times)].hex, color: toneOf(c.times) === 'watch' ? '#1D2C37' : '#fff' } : undefined}>
+                    <td key={i} title={`${c.name}: ${times(c.times)} your usual views, ${c.n} post${c.n > 1 ? 's' : ''}`} className={`h-10 rounded-md ${c.n < 5 ? '' : 'font-semibold'}`} style={shade(c.times)}>
                       {times(c.times)}
                       <span className="block text-[11px] font-normal opacity-85">{c.n} post{c.n > 1 ? 's' : ''}</span>
                     </td>
@@ -174,7 +177,7 @@ export function BestTimes({ heat, parts }: { heat: Insights['heat']; parts: stri
           </tbody>
         </table>
       </div>
-      <p className="mt-3 text-[12.5px] text-muted">Toronto time. Pale boxes have fewer than 5 posts, so they may be luck. A dot is a time you haven’t tried.</p>
+      <p className="mt-3 text-[12.5px] text-muted">Toronto time. Bold numbers come from 5 posts or more; the rest may be luck. A dot is a time you haven’t tried.</p>
     </Card>
   )
 }
@@ -212,33 +215,33 @@ export function Expert({ acct, enough }: { acct: string; enough: boolean }) {
 
   if (!ai || !enough) return null
   return (
-    <section className="mt-4 rounded-2xl bg-ink p-5 text-white sm:p-6">
+    <section className="mt-4 rounded-2xl border border-rule bg-white p-5">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="font-display text-[17px] font-semibold">Marketing expert</h2>
-        {r && <span className="text-[13px] text-white/60">{new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric' }).format(r.at)}</span>}
-        <button onClick={write} disabled={busy || !reports} className="ml-auto rounded-full bg-white/15 px-3.5 py-1.5 text-[13.5px] font-medium hover:bg-white/25 disabled:opacity-60">{busy ? 'Reading your posts…' : r ? 'New report' : 'Write my report'}</button>
+        {r && <span className="text-[13px] text-muted">{new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric' }).format(r.at)}</span>}
+        <button onClick={write} disabled={busy || !reports} className="ml-auto btn-line px-3.5 py-1.5 text-[13.5px]">{busy ? 'Reading your posts…' : r ? 'New report' : 'Write my report'}</button>
       </div>
-      {error && <p className="mt-3 rounded-lg bg-red-500/25 px-3 py-2 text-[14px]">{error}</p>}
-      {busy && !r && <p className="mt-4 text-white/70">Reading your best and weakest posts. About half a minute.</p>}
+      {error && <p className="mt-3 rounded-lg bg-live/10 px-3 py-2 text-live text-[14px]">{error}</p>}
+      {busy && !r && <p className="mt-4 text-muted">Reading your best and weakest posts. About half a minute.</p>}
       {r && (
         <>
           <p className="mt-4 max-w-3xl font-display text-[21px] font-semibold leading-snug sm:text-[24px]">{r.headline}</p>
-          {r.summary && <p className="mt-2 max-w-3xl text-[15px] leading-relaxed text-white/80">{r.summary}</p>}
+          {r.summary && <p className="mt-2 max-w-3xl text-[15px] leading-relaxed text-ink2">{r.summary}</p>}
           {(r.working.length > 0 || r.failing.length > 0) && (
             <div className="mt-5 grid gap-3 md:grid-cols-2">
               {([['good', r.working], ['fix', r.failing]] as [Tone, string[]][]).filter(([, l]) => l.length).map(([t, l]) => (
-                <ul key={t} className="space-y-2 rounded-xl bg-white/[.07] p-4 text-[14.5px] leading-snug">
-                  {l.map((x) => <li key={x} className="flex gap-2.5"><span aria-label={t === 'good' ? 'Working' : 'Not working'} className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${TONE[t].solid}`}>{TONE[t].sign}</span>{x}</li>)}
+                <ul key={t} className="space-y-2 rounded-xl bg-paper p-4 text-[14.5px] leading-snug">
+                  {l.map((x) => <li key={x} className="flex gap-2.5"><Sign tone={t} dark />{x}</li>)}
                 </ul>
               ))}
             </div>
           )}
           {r.ideas.length > 0 && (
             <>
-              <h3 className="mb-2 mt-6 text-[14px] font-semibold text-white/70">Make these next</h3>
+              <h3 className="mb-2 mt-6 text-[14px] font-semibold text-ink2">Make these next</h3>
               <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {r.ideas.map((x) => (
-                  <li key={x.title + x.hook} className="flex flex-col rounded-xl bg-white p-4 text-ink">
+                  <li key={x.title + x.hook} className="flex flex-col rounded-xl border border-rule p-4">
                     <span className="text-[12.5px] text-muted">{[x.format, x.language, x.when].filter(Boolean).join(' · ')}</span>
                     <b className="mt-1 text-[15.5px] leading-snug">{x.title}</b>
                     <span className="mt-2 rounded-lg bg-paper px-3 py-2 text-[14.5px]">“{x.hook}”</span>
@@ -251,12 +254,12 @@ export function Expert({ acct, enough }: { acct: string; enough: boolean }) {
           )}
           {r.rewrites.length > 0 && (
             <>
-              <h3 className="mb-2 mt-6 text-[14px] font-semibold text-white/70">Stronger first lines</h3>
+              <h3 className="mb-2 mt-6 text-[14px] font-semibold text-ink2">Stronger first lines</h3>
               <ul className="space-y-2">
                 {r.rewrites.map((x) => (
-                  <li key={x.before} className="grid gap-x-4 gap-y-1 rounded-xl bg-white/[.07] p-4 text-[14.5px] md:grid-cols-2">
-                    <span className="flex gap-2.5 text-white/60"><span aria-label="Before" className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white ${TONE.fix.solid}`}>✕</span><span className="line-clamp-2">{x.before}</span></span>
-                    <span className="flex gap-2.5 font-medium"><span aria-label="After" className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${TONE.good.solid}`}>✓</span>{x.after}</span>
+                  <li key={x.before} className="grid gap-x-4 gap-y-1 rounded-xl bg-paper p-4 text-[14.5px] md:grid-cols-2">
+                    <span className="line-clamp-2 text-muted line-through decoration-rule">{x.before}</span>
+                    <span className="font-medium">{x.after}</span>
                   </li>
                 ))}
               </ul>
