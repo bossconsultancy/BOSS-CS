@@ -56,3 +56,12 @@ export interface Results {
   days: Record<string, Record<string, DayStat>>
   posts: PostStat[]
 }
+export interface ExpertReport {
+  at: number
+  headline: string
+  summary: string
+  working: string[]
+  failing: string[]
+  ideas: { title: string; hook: string; format: string; language: string; when: string; why: string }[]
+  rewrites: { before: string; after: string; why: string }[]
+}
