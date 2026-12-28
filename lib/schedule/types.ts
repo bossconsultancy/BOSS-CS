@@ -72,7 +72,9 @@ export interface ScheduleItem {
   account?: string
   /** Its @name, when it isn't the main account. */
   accountName?: string
-  /** Small preview picture (data URL) for the calendar. */
+  /** Read from Instagram to fill the calendar; not part of the saved queue. */
+  history?: boolean
+  /** Small preview picture for the calendar: a data URL, or Instagram's own link for history. */
   thumb?: string
   targets: Partial<Record<Platform, Target>>
 }

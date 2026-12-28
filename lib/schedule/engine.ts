@@ -1,6 +1,6 @@
 import 'server-only'
 import type { Platform, ScheduleItem, Target } from './types'
-import { deleteMedia, loadQueue, updateQueue } from './store'
+import { deleteMedia, loadQueue, unusedFiles, updateQueue } from './store'
 import { stepInstagram } from './instagram'
 import { stepFacebook } from './facebook'
 import { stepYoutube } from './youtube'
@@ -65,7 +65,7 @@ async function tidy(items: ScheduleItem[], now: number) {
         it.media = []
       }
     }
-    return paths
+    return unusedFiles(list, paths)
   })
   await deleteMedia(gone)
 }

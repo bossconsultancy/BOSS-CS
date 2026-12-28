@@ -43,6 +43,8 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const loadSchedule = () => call<ScheduleState>('/api/schedule')
+/** What's already on Instagram in this period, posted from the site or not. */
+export const loadHistory = (from: number, to: number) => call<{ items: ScheduleItem[]; missing: string[] }>(`/api/schedule/history?from=${from}&to=${to}`)
 export const loadAccounts = () => call<{ accounts: InstagramAccount[] }>('/api/schedule/accounts').then((r) => r.accounts)
 export const runNow = () => call<{ worked: { id: string; platform: string; result: string }[] }>('/api/schedule/run', { method: 'POST' })
 export const action = <T = { item: ScheduleItem }>(body: Record<string, unknown>) => call<T>('/api/schedule', { method: 'POST', body: JSON.stringify(body) })
@@ -146,6 +148,32 @@ export async function uploadMedia(id: string, files: File[], onProgress?: (pct: 
     out.push({ path: pathname, type: isVideo ? 'video' : 'image', bytes: f.size })
   }
   return out
+}
+
+/** Files of a post that's already on the calendar, to use them again in a new one. */
+export async function loadFiles(media: MediaFile[]): Promise<File[]> {
+  return Promise.all(
+    media.map(async (m) => {
+      const res = await fetch(await mediaUrl(m.path))
+      if (!res.ok) throw new Error('missing')
+      const name = m.path.split('/').pop() || 'file'
+      const type = m.type === 'image' ? 'image/jpeg' : name.endsWith('.mov') ? 'video/quicktime' : 'video/mp4'
+      return new File([await res.blob()], name, { type })
+    })
+  )
+}
+
+/** The same, for a post whose files are only on Instagram. */
+export async function loadPosted(id: string, account?: string): Promise<File[]> {
+  const get = async (n: number) => {
+    const res = await fetch(`/api/schedule/history/file?${new URLSearchParams({ id, n: String(n), ...(account ? { account } : {}) })}`, { headers: { 'x-schedule-key': getKey() }, cache: 'no-store' })
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Instagram didn’t send the file.')
+    const type = res.headers.get('content-type') || 'image/jpeg'
+    return { file: new File([await res.blob()], `${n + 1}.${type.startsWith('video/') ? 'mp4' : 'jpg'}`, { type }), count: Number(res.headers.get('x-count')) || 1 }
+  }
+  const first = await get(0)
+  const rest = await Promise.all(Array.from({ length: Math.min(first.count, 10) - 1 }, (_, i) => get(i + 1)))
+  return [first.file, ...rest.map((r) => r.file)]
 }
 
 /** Save files to the phone: the share sheet ("Save image / Save video") where it exists, else open them. */

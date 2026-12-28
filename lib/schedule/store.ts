@@ -101,6 +101,12 @@ export async function updateQueue<T>(change: (items: ScheduleItem[]) => T | Prom
   throw new ScheduleError('The calendar couldn’t be saved. Try again in a moment.', 409)
 }
 
+/** Of these files, the ones no post on the calendar uses any more: a duplicate shares its original's files. */
+export function unusedFiles(items: ScheduleItem[], paths: string[]): string[] {
+  const used = new Set(items.flatMap((it) => it.media.map((m) => m.path)))
+  return [...new Set(paths)].filter((p) => !used.has(p))
+}
+
 /** Delete files when an item is removed (not critical if it fails). */
 export async function deleteMedia(paths: string[]) {
   if (!paths.length) return

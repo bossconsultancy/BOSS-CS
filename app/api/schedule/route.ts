@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { randomBytes } from 'crypto'
 import { requireKey } from '@/lib/schedule/auth'
-import { blobReady, deleteMedia, loadQueue, ScheduleError, updateQueue } from '@/lib/schedule/store'
+import { blobReady, deleteMedia, loadQueue, ScheduleError, unusedFiles, updateQueue } from '@/lib/schedule/store'
 import { instagramAccounts, instagramStatus } from '@/lib/schedule/instagram'
 import { facebookStatus } from '@/lib/schedule/facebook'
 import { youtubeStatus } from '@/lib/schedule/youtube'
@@ -47,6 +47,8 @@ interface CreateBody {
   draft?: boolean
   account?: string
   options?: PostOptions
+  /** Duplicating: files that already belong to another post. */
+  reuse?: string[]
   targets?: { instagram?: { as?: Target['as'] }; facebook?: { as?: Target['as'] }; youtube?: { title?: string; privacy?: Target['privacy'] }; tiktok?: object; phone?: object }
 }
 
@@ -145,14 +147,17 @@ export async function POST(req: NextRequest) {
           targets,
         }
         // Tidy up: posts that finished more than 45 days ago leave the calendar (and storage).
+        const reuse = Array.isArray(body.reuse) ? body.reuse : []
         const old = await updateQueue((list) => {
+          // Checked together with the save: the original may have been removed while the form was open.
+          if (unusedFiles(list, media.map((m) => m.path).filter((p) => reuse.includes(p))).length) throw new ScheduleError('The original post was removed, and its files with it. Add the photo or video again.', 409)
           const cutoff = Date.now() - 45 * 24 * 3600_000
           const gone = list.filter((x) => !x.draft && x.when < cutoff && Object.values(x.targets).every((t) => t && t.state !== 'waiting' && t.state !== 'working'))
           for (const g of gone) list.splice(list.indexOf(g), 1)
           list.push(item)
-          return gone
+          return unusedFiles(list, gone.flatMap((g) => g.media.map((m) => m.path)))
         })
-        for (const g of old) await deleteMedia(g.media.map((m) => m.path))
+        await deleteMedia(old)
         return NextResponse.json({ item })
       }
 
@@ -218,11 +223,11 @@ export async function POST(req: NextRequest) {
       case 'delete': {
         const removed = await updateQueue((list) => {
           const i = list.findIndex((x) => x.id === body.id)
-          if (i < 0) return null
+          if (i < 0) return []
           const [it] = list.splice(i, 1)
-          return it
+          return unusedFiles(list, it.media.map((m) => m.path))
         })
-        if (removed) await deleteMedia(removed.media.map((m) => m.path))
+        await deleteMedia(removed)
         return NextResponse.json({ ok: true })
       }
 

@@ -3,10 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Sparkles } from 'lucide-react'
-import type { InstagramAccount, Platform, PostOptions, ScheduleItem, Target } from '@/lib/schedule/types'
+import type { InstagramAccount, MediaFile, Platform, PostOptions, ScheduleItem, Target } from '@/lib/schedule/types'
 import { ACCOUNT_COLOUR, DEPARTMENT_ACCOUNT, MAIN_ACCOUNT } from '@/lib/schedule/accounts'
 import { CATEGORIES, type CategoryId } from '@/lib/social/brand'
-import { action, ApiError, getKey, loadAccounts, makeThumb, newId, setKey, uploadMedia, videoSeconds } from './client'
+import { action, ApiError, getKey, loadAccounts, loadFiles, loadPosted, makeThumb, newId, setKey, uploadMedia, videoSeconds } from './client'
 import MoreOptions from './MoreOptions'
 import { writeCaption, type CaptionLang } from './write'
 
@@ -29,6 +29,8 @@ export interface SheetStart {
   when?: number
   /** What the post is about, to suggest an account. */
   department?: CategoryId
+  /** Duplicating this post: same files and words, for another place or time. */
+  from?: ScheduleItem
 }
 
 function pad(n: number) {
@@ -48,14 +50,23 @@ function defaultTime() {
 
 export default function ScheduleSheet({ start, accounts: given, connected, onClose, onDone }: { start?: SheetStart; /** Instagram accounts, if the page already knows them. */ accounts?: InstagramAccount[]; /** Video places that are signed in; the others aren't offered. */ connected?: { youtube?: boolean; tiktok?: boolean; /** TikTok only accepts drafts here. */ inbox?: boolean }; onClose: () => void; onDone?: (item: ScheduleItem) => void }) {
   const [files, setFiles] = useState<File[]>(start?.files || [])
-  const [title, setTitle] = useState(start?.title || '')
-  const [caption, setCaption] = useState(start?.caption || '')
-  const [when, setWhen] = useState(localValue(start?.when || defaultTime()))
-  const [ig, setIg] = useState(true)
+  const from = start?.from
+  const [title, setTitle] = useState(from?.title || start?.title || '')
+  const [caption, setCaption] = useState(from?.caption || start?.caption || '')
+  const [when, setWhen] = useState(localValue(from && from.when > Date.now() ? from.when : start?.when || defaultTime()))
+  // A duplicate starts on the places the original isn't on. Nothing left? Then it's a repost to Instagram.
+  const other = (p: 'youtube' | 'tiktok') => Boolean(from?.hasVideo && !from.accountName && connected?.[p] && !from.targets[p])
+  const [ig, setIg] = useState(!from || !from.targets.instagram || (!other('youtube') && !other('tiktok')))
+  const already = (p: Platform) => {
+    const t = from?.targets[p]
+    return !t ? undefined : t.state === 'done' || t.state === 'sent' ? 'Already posted here' : t.state === 'failed' ? 'Didn’t go out last time' : 'Already scheduled here'
+  }
+  const kept = useRef(new Map<File, MediaFile>())
+  const [fetching, setFetching] = useState(Boolean(from?.media.length || from?.targets.instagram?.remoteId))
   // Off unless this computer last chose it: the team shares to Facebook from the Instagram app, which links the two posts.
   const [fb, setFb] = useState(false)
   const [seconds, setSeconds] = useState(0)
-  const [igAs, setIgAs] = useState<NonNullable<Target['as']>>(start?.story ? 'story' : 'post')
+  const [igAs, setIgAs] = useState<NonNullable<Target['as']>>(from?.targets.instagram?.as || (start?.story ? 'story' : 'post'))
   const [yt, setYt] = useState(false)
   const [tt, setTt] = useState(false)
   const [phone, setPhone] = useState(false)
@@ -67,10 +78,10 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
   const pct = busy?.startsWith('Uploading') ? Number(busy.match(/\d+/)?.[0] || 0) : 100
   const [lang, setLang] = useState<CaptionLang>('en')
   const [writing, setWriting] = useState(false)
-  const [options, setOptions] = useState<PostOptions>({})
+  const [options, setOptions] = useState<PostOptions>(from?.options ? { ...from.options, trial: undefined } : {})
   const [now, setNow] = useState(false)
   const [accounts, setAccounts] = useState<InstagramAccount[]>(given || [])
-  const [accountId, setAccountId] = useState('')
+  const [accountId, setAccountId] = useState(from?.account || '')
   const [about, setAbout] = useState<CategoryId | undefined>(start?.department)
   const account = accounts.find((a) => a.id === accountId) || accounts[0]
   const suited = accounts.find((a) => about && a.username === DEPARTMENT_ACCOUNT[about])
@@ -88,6 +99,25 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
     }
   }
   const alts = useRef(new Map<File, string>())
+  useEffect(() => {
+    const posted = from?.targets.instagram?.remoteId
+    if (!from || (!from.media.length && !posted)) return
+    let live = true
+    ;(from.media.length ? loadFiles(from.media) : loadPosted(posted!, from.account))
+      .then((list) => {
+        if (!live) return
+        from.media.length && list.forEach((f, i) => {
+          kept.current.set(f, from.media[i])
+          if (from.media[i].alt) alts.current.set(f, from.media[i].alt!)
+        })
+        setFiles(list)
+      })
+      .catch((e) => live && setError(`${from.media.length || !(e instanceof Error) ? `Couldn’t open the ${from.hasVideo ? 'video' : 'photos'}.` : e.message} Add ${from.hasVideo ? 'the video' : 'the photos'} again.`))
+      .finally(() => live && setFetching(false))
+    return () => {
+      live = false
+    }
+  }, [from])
   const [undo, setUndo] = useState<{ title: string; caption: string } | null>(null)
   const run = useRef(0)
   const typed = useRef({ title, caption })
@@ -167,8 +197,8 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
       setTt(false)
     } else if (files.length === 1) {
       setIgAs((a) => (a === 'story' ? a : 'reel'))
-      setYt(Boolean(connected?.youtube) && account?.main !== false)
-      setTt(Boolean(connected?.tiktok) && account?.main !== false)
+      setYt(from ? other('youtube') : Boolean(connected?.youtube) && account?.main !== false)
+      setTt(from ? other('tiktok') : Boolean(connected?.tiktok) && account?.main !== false)
     }
     // Only when a video is added or removed, so a box someone unticked stays unticked.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -212,7 +242,10 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
     const id = newId()
     try {
       setBusy('Uploading 0%')
-      const media = await uploadMedia(id, files, (p) => setBusy(`Uploading ${p}%`))
+      // Files of the original are used again as they are; only new ones are uploaded.
+      const added = files.filter((f) => !kept.current.has(f))
+      const sent = added.length ? await uploadMedia(id, added, (p) => setBusy(`Uploading ${p}%`)) : []
+      const media = files.map((f): MediaFile => ({ ...(kept.current.get(f) || sent[added.indexOf(f)]) }))
       setBusy('Saving to the calendar')
       media.forEach((m, i) => (m.alt = alts.current.get(files[i])))
       const thumb = await makeThumb(files[0], options.cover ? options.cover / 1000 : undefined)
@@ -222,7 +255,7 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
       if (yt) targets.youtube = { title: title || caption.split('\n')[0].slice(0, 90), privacy: 'public' }
       if (tt) targets.tiktok = {}
       if (phone) targets.phone = {}
-      const { item } = await action({ action: 'create', title: title || caption.split('\n')[0].slice(0, 80) || 'Untitled post', when: ms, caption, media, thumb, draft, account: ig ? account?.id : undefined, options, targets })
+      const { item } = await action({ action: 'create', title: title || caption.split('\n')[0].slice(0, 80) || 'Untitled post', when: ms, caption, media, thumb, draft, account: ig ? account?.id : undefined, options, targets, reuse: files.flatMap((f) => kept.current.get(f)?.path || []) })
       onDone?.(item)
       onClose()
     } catch (e) {
@@ -253,7 +286,7 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
         <div className="flex items-start justify-between gap-4">
           <div>
             <div className="meta text-muted">Scheduler</div>
-            <h2 className="mt-0.5 font-display text-[24px] font-semibold leading-tight">Schedule this post</h2>
+            <h2 className="mt-0.5 font-display text-[24px] font-semibold leading-tight">{from ? 'Duplicate this post' : 'Schedule this post'}</h2>
           </div>
           <button onClick={onClose} disabled={Boolean(busy)} className="flex h-9 w-9 items-center justify-center rounded-full bg-paper text-lg hover:bg-paper2" aria-label="Close">
             ✕
@@ -289,7 +322,14 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
                 {p.video && <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 text-[10px] font-semibold text-white">VIDEO</span>}
               </div>
             ))}
-            <button onClick={() => picker.current?.click()} className="flex h-28 w-[90px] flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-rule text-[12px] font-semibold text-muted hover:border-ink hover:text-ink">
+            {fetching && (
+              <div role="status" className="relative h-28 w-[90px] animate-pulse overflow-hidden rounded-lg bg-paper ring-1 ring-rule">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {from?.thumb && <img src={from.thumb} alt="" className="h-full w-full object-cover opacity-50" />}
+                <span className="absolute inset-x-0 bottom-1 text-center text-[11px] font-semibold">Opening…</span>
+              </div>
+            )}
+            <button disabled={fetching} onClick={() => picker.current?.click()} className="flex h-28 w-[90px] flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-rule text-[12px] font-semibold text-muted hover:border-ink hover:text-ink">
               <span className="text-2xl leading-none">+</span>
               {files.length ? 'Add' : 'Photo / video'}
             </button>
@@ -353,7 +393,7 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
         <div className="mt-5">
           <span className="label">Where</span>
           <div className="grid gap-2">
-            <Check on={ig} set={setIg} label="Instagram" />
+            <Check on={ig} set={setIg} label="Instagram" hint={!from?.account || from.account === account?.id ? already('instagram') : undefined} />
             {ig && accounts.length > 1 && (
               <div className="ml-10" role="radiogroup" aria-label="Instagram account">
                 <div className="flex flex-wrap gap-1.5">
@@ -385,8 +425,8 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
                 {fbTooLong && <p className="w-full text-[12.5px] text-red-700">Facebook takes {igAs === 'story' ? 'story videos' : 'reels'} up to {fbLimit} seconds. This one is {Math.round(seconds)}.</p>}
               </div>
             )}
-            {hasVideo && connected?.youtube && <Check on={yt} set={setYt} label="YouTube Shorts" />}
-            {hasVideo && connected?.tiktok && <Check on={tt} set={setTt} label="TikTok" hint={connected.inbox ? 'Lands in your TikTok inbox to finish there' : undefined} />}
+            {hasVideo && connected?.youtube && <Check on={yt} set={setYt} label="YouTube Shorts" hint={already('youtube')} />}
+            {hasVideo && connected?.tiktok && <Check on={tt} set={setTt} label="TikTok" hint={connected.inbox ? 'Lands in your TikTok inbox to finish there' : already('tiktok')} />}
             <Check on={phone} set={setPhone} label="Post from my phone" hint="Reminds you here, with Save and Copy caption buttons" />
           </div>
         </div>
@@ -415,8 +455,8 @@ export default function ScheduleSheet({ start, accounts: given, connected, onClo
         )}
 
         <div className="mt-6 flex items-center justify-end gap-2">
-          <button onClick={() => submit(true)} disabled={Boolean(busy)} className="btn-line">Save as draft</button>
-          <button onClick={() => submit()} disabled={Boolean(busy)} className="btn-ink min-w-[160px]">
+          <button onClick={() => submit(true)} disabled={Boolean(busy) || fetching} className="btn-line">Save as draft</button>
+          <button onClick={() => submit()} disabled={Boolean(busy) || fetching} className="btn-ink min-w-[160px]">
             {busy ? 'Please wait…' : now ? 'Post now' : 'Schedule'}
           </button>
         </div>

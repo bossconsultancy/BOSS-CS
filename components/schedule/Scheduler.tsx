@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AccountStatus, Platform, ScheduleItem, ScheduleState, Target } from '@/lib/schedule/types'
 import { PLATFORM_NAME } from '@/lib/schedule/types'
-import { action, ApiError, getKey, loadSchedule, runNow, saveToDevice, targetLabel } from './client'
+import { action, ApiError, getKey, loadHistory, loadSchedule, runNow, saveToDevice, targetLabel } from './client'
 import ScheduleSheet from './ScheduleSheet'
 import MonthView from './MonthView'
 import Progress from './Progress'
 import { Hub, KeyGate } from './Hub'
 
 const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
+const dateFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 
 function dayKey(ms: number) {
@@ -37,7 +38,7 @@ export default function Scheduler() {
   const [state, setState] = useState<ScheduleState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [needKey, setNeedKey] = useState(false)
-  const [sheet, setSheet] = useState<{ when?: number } | null>(null)
+  const [sheet, setSheet] = useState<{ when?: number; from?: ScheduleItem } | null>(null)
   const [view, setView] = useState<'month' | 'list'>('month')
   const [openId, setOpenId] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
@@ -136,7 +137,50 @@ export default function Scheduler() {
     }
   }
 
-  const items = state?.items || []
+  const duplicate = (it: ScheduleItem) => {
+    setOpenId(null)
+    setSheet({ from: it })
+  }
+
+  // Posts already on Instagram, fetched for the days on screen.
+  const [history, setHistory] = useState<Map<string, ScheduleItem>>(new Map())
+  const [reading, setReading] = useState(0)
+  const asked = useRef(new Set<string>())
+  const [oldest, setOldest] = useState(0)
+  const fill = useCallback((from: number, to: number) => {
+    const k = `${from}-${to}`
+    if (from > Date.now() || asked.current.has(k)) return
+    asked.current.add(k)
+    setReading((n) => n + 1)
+    loadHistory(from, to)
+      .then((r) => {
+        setHistory((old) => new Map([...old, ...r.items.map((it): [string, ScheduleItem] => [it.id, it])]))
+        if (r.missing.length) {
+          asked.current.delete(k)
+          setError(`Instagram didn’t answer for ${r.missing.map((n) => `@${n}`).join(', ')}, so some past posts are missing.`)
+        }
+      })
+      .catch((e) => {
+        asked.current.delete(k)
+        setError(`Past posts didn’t load: ${e instanceof Error ? e.message : 'Instagram didn’t answer'}`)
+      })
+      .finally(() => setReading((n) => n - 1))
+  }, [])
+  const older = useCallback(() => {
+    const to = oldest || Date.now()
+    setOldest(to - 60 * 86_400_000)
+    fill(to - 60 * 86_400_000, to)
+  }, [oldest, fill])
+  const loaded = Boolean(state)
+  useEffect(() => {
+    if (view === 'list' && loaded && !oldest) older()
+  }, [view, loaded, oldest, older])
+
+  const saved = state?.items
+  const items = useMemo(() => {
+    const own = new Set((saved || []).map((it) => it.targets.instagram?.remoteId).filter(Boolean))
+    return [...(saved || []), ...[...history.values()].filter((it) => !own.has(it.targets.instagram?.remoteId))]
+  }, [saved, history])
   const open = items.find((it) => it.id === openId)
   const now = Date.now()
   // Posts on their way out, and the ones that finished while this page was open.
@@ -243,6 +287,7 @@ export default function Scheduler() {
             <MonthView
               items={items}
               onOpen={setOpenId}
+              onRange={fill}
               onNew={(when) => setSheet({ when })}
               onMove={(it, when) => {
                 if (when < Date.now()) return notify('That time has passed')
@@ -262,7 +307,7 @@ export default function Scheduler() {
                 <div className="meta text-muted">{dayTitle(list[0].when)}</div>
                 <div className="mt-2 grid gap-3">
                   {list.map((it) => (
-                    <Row key={it.id} item={it} onAction={doAction} notify={notify} />
+                    <Row key={it.id} item={it} onAction={doAction} notify={notify} onDuplicate={duplicate} />
                   ))}
                 </div>
               </div>
@@ -278,8 +323,9 @@ export default function Scheduler() {
             {showPast && (
               <div className="mt-3 grid gap-3">
                 {past.map((it) => (
-                  <Row key={it.id} item={it} onAction={doAction} notify={notify} />
+                  <Row key={it.id} item={it} dated onAction={doAction} notify={notify} onDuplicate={duplicate} />
                 ))}
+                <button onClick={older} disabled={reading > 0} className="btn-line mx-auto px-5 py-2 text-[13.5px]">{reading > 0 ? 'Loading…' : 'Show older'}</button>
               </div>
             )}
           </section>
@@ -303,7 +349,7 @@ export default function Scheduler() {
               <span className="meta text-muted">{dayTitle(open.when)}</span>
               <button autoFocus onClick={() => setOpenId(null)} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-paper" aria-label="Close">✕</button>
             </div>
-            <Row key={open.id} item={open} onAction={doAction} notify={notify} plain />
+            <Row key={open.id} item={open} onAction={doAction} notify={notify} onDuplicate={duplicate} plain />
           </div>
         </div>
       )}
@@ -347,14 +393,14 @@ function Thumb({ item }: { item: ScheduleItem }) {
   const count = item.count ?? item.media.length
   return (
     <div className="relative h-[104px] w-[78px] shrink-0 overflow-hidden rounded-lg bg-paper ring-1 ring-rule">
-      {item.thumb && /* eslint-disable-next-line @next/next/no-img-element */ <img src={item.thumb} alt="" className="h-full w-full object-cover" />}
+      {item.thumb && /* eslint-disable-next-line @next/next/no-img-element */ <img src={item.thumb} alt="" loading="lazy" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} className="h-full w-full object-cover" />}
       {video && <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 text-[10px] font-semibold text-white">VIDEO</span>}
       {!video && count > 1 && <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 text-[10px] font-semibold text-white">{count} slides</span>}
     </div>
   )
 }
 
-function Row({ item, onAction, notify, plain }: { plain?: boolean; item: ScheduleItem; onAction: (b: Record<string, unknown>, done?: string) => Promise<void>; notify: (m: string) => void }) {
+function Row({ item, onAction, notify, onDuplicate, plain, dated }: { plain?: boolean; /** Not under a day heading: say the date too. */ dated?: boolean; onDuplicate: (it: ScheduleItem) => void; item: ScheduleItem; onAction: (b: Record<string, unknown>, done?: string) => Promise<void>; notify: (m: string) => void }) {
   const [editing, setEditing] = useState(false)
   const [caption, setCaption] = useState(item.caption)
   const [when, setWhen] = useState('')
@@ -374,7 +420,7 @@ function Row({ item, onAction, notify, plain }: { plain?: boolean; item: Schedul
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="font-semibold leading-snug">{item.title}</div>
-          <div className="text-[14px] font-semibold text-ink2">{timeFmt.format(item.when)}</div>
+          <div className="text-[14px] font-semibold text-ink2">{(dated ? dateFmt : timeFmt).format(item.when)}</div>
         </div>
         {item.accountName && <div className="mt-0.5 text-[13px] font-semibold text-ink2">@{item.accountName}</div>}
         {!editing && <p className={`mt-1 ${plain ? 'whitespace-pre-line max-h-[220px] overflow-y-auto' : 'line-clamp-2'} text-[13.5px] text-muted`}>{item.caption || 'No caption'}</p>}
@@ -434,9 +480,10 @@ function Row({ item, onAction, notify, plain }: { plain?: boolean; item: Schedul
               </button>
             )}
             {!started && <button className="hover:text-ink" onClick={openEdit}>Edit</button>}
+            <button className="hover:text-ink" onClick={() => onDuplicate(item)}>Duplicate</button>
             <button className="hover:text-ink" onClick={() => copy(item.caption).then((ok) => notify(ok ? 'Caption copied' : 'Couldn’t copy'))}>Copy caption</button>
             {item.media.length > 0 && <button className="hover:text-ink" onClick={() => saveToDevice(item.media, item.title.replace(/[^\w]+/g, '_').slice(0, 30) || 'BOSS')}>Save files</button>}
-            <button
+            {!item.history && <button
               className="ml-auto text-red-700 hover:text-red-900"
               onClick={() => {
                 const yt = item.targets.youtube?.state === 'sent'
@@ -444,7 +491,7 @@ function Row({ item, onAction, notify, plain }: { plain?: boolean; item: Schedul
               }}
             >
               Remove
-            </button>
+            </button>}
           </div>
         )}
       </div>

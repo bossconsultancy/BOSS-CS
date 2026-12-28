@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import type { Platform, ScheduleItem } from '@/lib/schedule/types'
 import { PLATFORM_NAME } from '@/lib/schedule/types'
@@ -30,7 +30,7 @@ function look(it: ScheduleItem): { name: string; cls: string; dot: string } {
 }
 
 /** Month calendar: click a post to open it, + to add one that day, drag a post to another day. */
-export default function MonthView({ items, onOpen, onNew, onMove }: { items: ScheduleItem[]; onOpen: (id: string) => void; onNew: (when: number) => void; onMove: (it: ScheduleItem, when: number) => void }) {
+export default function MonthView({ items, onOpen, onNew, onMove, onRange }: { /** Called with the days on screen, to fetch what was posted then. */ onRange?: (from: number, to: number) => void; items: ScheduleItem[]; onOpen: (id: string) => void; onNew: (when: number) => void; onMove: (it: ScheduleItem, when: number) => void }) {
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1))
   const [over, setOver] = useState<string | null>(null)
   const [full, setFull] = useState<string | null>(null)
@@ -42,6 +42,11 @@ export default function MonthView({ items, onOpen, onNew, onMove }: { items: Sch
     const cells = Math.ceil((lead + new Date(y, m + 1, 0).getDate()) / 7) * 7
     return Array.from({ length: cells }, (_, i) => new Date(y, m, 1 - lead + i))
   }, [month])
+
+  useEffect(() => {
+    const end = days[days.length - 1]
+    onRange?.(days[0].getTime(), new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1).getTime())
+  }, [days, onRange])
 
   const byDay = useMemo(() => {
     const map = new Map<string, ScheduleItem[]>()
@@ -129,7 +134,7 @@ export default function MonthView({ items, onOpen, onNew, onMove }: { items: Sch
                         className={`flex w-full min-w-0 items-center gap-1.5 rounded-lg border p-1 text-left hover:shadow-md ${l.cls}`}
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        {it.thumb ? <img src={it.thumb} alt="" draggable={false} className="h-10 w-8 shrink-0 rounded object-cover" /> : <span className="h-10 w-8 shrink-0 rounded bg-paper" />}
+                        {it.thumb ? <img src={it.thumb} alt="" draggable={false} loading="lazy" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} className="h-10 w-8 shrink-0 rounded object-cover" /> : <span className="h-10 w-8 shrink-0 rounded bg-paper" />}
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[12px] font-semibold leading-tight">{it.title}</span>
                           <span className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-muted">
